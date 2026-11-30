@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -112,7 +114,11 @@ func (h *SystemUpdateHandler) Status(c *gin.Context) {
 		sysPkgCache.mu.Unlock()
 		executor.ClearSystemUpdateAlertCache()
 	}
-	c.JSON(http.StatusOK, models.SuccessResponse(systemUpdateStatusResponse(c, status)))
+	response := systemUpdateStatusResponse(c, status)
+	if pending, err := executor.SystemUpdateGRUBPending(c.Request.Context()); err == nil {
+		response["grub_pending"] = pending
+	}
+	c.JSON(http.StatusOK, models.SuccessResponse(response))
 }
 
 func systemUpdateStatusResponse(c *gin.Context, status executor.SystemPackageUpdateStatus) gin.H {
@@ -120,10 +126,19 @@ func systemUpdateStatusResponse(c *gin.Context, status executor.SystemPackageUpd
 	if status.MessageKey != "" {
 		message = i18n.TE(c.Request, status.MessageKey)
 	}
+	if status.FailureCode != "" && status.Status == "failed" {
+		message = i18n.TE(c.Request, executor.SystemMaintenanceReasonKey(status.FailureCode))
+		if status.FailurePackage != "" {
+			message = status.FailurePackage + " · " + message
+		}
+	}
 	policy, policyErr := executor.ReadSystemMaintenancePolicy(database.GetDB())
 	actions, actionsErr := executor.SystemMaintenanceActions()
 	views := make([]gin.H, 0, len(actions))
 	for _, a := range actions {
+		if a.Kind == "notice" && strings.HasPrefix(a.Target, "package-update/") {
+			continue
+		}
 		display := strings.TrimSuffix(a.Target, ".service")
 		switch a.Kind {
 		case "round":
@@ -154,6 +169,35 @@ func systemUpdateStatusResponse(c *gin.Context, status executor.SystemPackageUpd
 		"removal_packages":                     status.RemovalPackages,
 		"reboot_required":                      status.RebootRequired,
 	}
+}
+
+func (h *SystemUpdateHandler) Logs(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"tasks": executor.SystemUpdateLogs(h.Config)}))
+}
+
+func (h *SystemUpdateHandler) Log(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id := c.Param("id")
+	logFile, err := executor.OpenSystemUpdateLog(h.Config, id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, models.ErrorResponse(i18n.TE(c.Request, "settings.system_update_log_missing")))
+		return
+	}
+	defer logFile.Close()
+	if c.Query("diagnostic") == "1" {
+		summary, err := executor.SystemUpdateDiagnostic(logFile)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, models.ErrorResponse(i18n.TE(c.Request, "settings.system_update_log_missing")))
+			return
+		}
+		c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"text": summary}))
+		return
+	}
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="system-update-%s.log"`, id))
+	_, _ = io.Copy(c.Writer, logFile)
 }
 
 func (h *SystemUpdateHandler) RetryMaintenance(c *gin.Context) {

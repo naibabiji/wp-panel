@@ -127,7 +127,11 @@ func SystemMaintenanceReasonKey(code string) string {
 		"reboot_request_failed":       "reboot_request_failed", "reboot_not_observed": "reboot_not_observed",
 		"post_reboot_health_failed": "post_reboot_health_failed", "verification_failed": "verification_failed",
 		"interrupted": "interrupted", "installation_interrupted": "installation_interrupted",
-		"installation_failed": "installation_failed", "authorization_revoked": "authorization_revoked",
+		"installation_failed": "installation_failed", "installation_health": "installation_health",
+		"installation_grub": "installation_grub", "installation_sources": "installation_sources", "installation_download": "installation_sources",
+		"installation_interaction": "installation_interaction", "installation_dependencies": "installation_dependencies",
+		"installation_busy": "installation_busy", "installation_package": "installation_package",
+		"installation_removal": "installation_removal", "authorization_revoked": "authorization_revoked",
 		"outside_window": "outside_window", "timezone_unknown": "timezone_unknown", "runtime_unknown": "runtime_unknown",
 	}
 	key, ok := keys[code]

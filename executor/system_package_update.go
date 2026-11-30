@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/naibabiji/wp-panel/config"
+	"github.com/naibabiji/wp-panel/database"
 )
 
 const systemPackageUpdateStatusFile = "system-package-update-status.json"
@@ -27,15 +28,19 @@ const systemPackageAutoCheckInterval = 24 * time.Hour
 const systemPackageAutoCheckStartDelay = 2 * time.Minute
 
 type SystemPackageUpdateStatus struct {
-	ID              string   `json:"id"`
-	Status          string   `json:"status"`
-	Stage           string   `json:"stage"`
-	MessageKey      string   `json:"message_key"`
-	StartedAt       string   `json:"started_at,omitempty"`
-	UpdatedAt       string   `json:"updated_at"`
-	RemovalPackages []string `json:"removal_packages,omitempty"`
-	RebootRequired  bool     `json:"reboot_required,omitempty"`
-	BootID          string   `json:"boot_id,omitempty"`
+	ID                 string   `json:"id"`
+	Status             string   `json:"status"`
+	Stage              string   `json:"stage"`
+	MessageKey         string   `json:"message_key"`
+	StartedAt          string   `json:"started_at,omitempty"`
+	UpdatedAt          string   `json:"updated_at"`
+	VerifiedAt         string   `json:"verified_at,omitempty"`
+	RemovalPackages    []string `json:"removal_packages,omitempty"`
+	RebootRequired     bool     `json:"reboot_required,omitempty"`
+	BootID             string   `json:"boot_id,omitempty"`
+	MaintenanceRoundID int64    `json:"maintenance_round_id,omitempty"`
+	FailureCode        string   `json:"failure_code,omitempty"`
+	FailurePackage     string   `json:"failure_package,omitempty"`
 }
 
 type systemPackageUpdatePlan struct {
@@ -100,10 +105,39 @@ func runSystemPackageAutoCheck(cfg *config.Config) {
 	setSecuritySetting("system_package_auto_check_at", started.Format(time.RFC3339))
 	setSecuritySetting("system_package_auto_check_status", "running")
 	setSecuritySetting("system_package_auto_check_error", "")
-	if err := RefreshSystemPackageIndexes(); err != nil {
-		log.Printf("系统软件包每日刷新软件源失败: %v", err)
-		recordSystemPackageAutoCheck("failed", 0, "刷新软件源失败，请检查服务器网络和软件源配置")
-		return
+	refreshLog := &systemUpdateLog{}
+	refreshErr := refreshSystemPackageIndexes(context.WithValue(context.Background(), systemUpdateLogContext{}, refreshLog))
+	refreshOutput := string(refreshLog.last)
+	sourceWarning := ""
+	partial := strings.Contains(refreshOutput, "Some index files failed to download") || strings.Contains(refreshOutput, "W: Failed to fetch")
+	if refreshErr != nil || partial {
+		sourceWarning = "软件源未全部刷新，面板会在后续检查时重试。"
+		if transcript, logErr := openSystemUpdateLog(cfg.Panel.DataDir, strconv.FormatInt(started.UnixNano(), 10)); logErr == nil {
+			_, _ = fmt.Fprintf(transcript, "WP Panel daily APT index check (%s)\n", started.Format(time.RFC3339))
+			_, _ = transcript.Write(refreshLog.last)
+			if refreshErr != nil {
+				_, _ = fmt.Fprintln(transcript, refreshErr)
+			}
+			transcript.close()
+		}
+		if db := database.GetDB(); db != nil {
+			if p, err := ReadSystemMaintenancePolicy(db); err == nil && p.Enabled {
+				code, _ := classifySystemUpdateFailure("refresh", refreshOutput)
+				if errors.Is(refreshErr, errSystemPackageUpdateBusy) {
+					code = "installation_busy"
+				}
+				if err := recordPackageMaintenanceFailure(db, code, "", started); err != nil {
+					log.Printf("记录软件源诊断失败: %v", err)
+				}
+			}
+		}
+		if refreshErr != nil {
+			log.Printf("系统软件包每日刷新软件源失败: %v", refreshErr)
+			recordSystemPackageAutoCheck("failed", 0, sourceWarning)
+			return
+		}
+	} else if err := completePackageMaintenanceNotices(database.GetDB(), "installation_sources", time.Now()); err != nil {
+		log.Printf("记录软件源恢复失败: %v", err)
 	}
 	ClearSystemUpdateAlertCache()
 	output, err := systemPackageUpdateCommandOutput("apt", "list", "--upgradable")
@@ -115,10 +149,14 @@ func runSystemPackageAutoCheck(cfg *config.Config) {
 	count := countAPTUpgradablePackages(output)
 	setSecuritySetting("system_package_auto_check_count", strconv.Itoa(count))
 	if count == 0 {
-		recordSystemPackageAutoCheck("up_to_date", 0, "")
+		status := "up_to_date"
+		if partial {
+			status = "failed"
+		}
+		recordSystemPackageAutoCheck(status, 0, sourceWarning)
 		return
 	}
-	recordSystemPackageAutoCheck("updates_available", count, "")
+	recordSystemPackageAutoCheck("updates_available", count, sourceWarning)
 }
 
 func systemPackageAutoCheckDue(now time.Time) bool {
@@ -290,7 +328,7 @@ func startSystemPackageUpdateForRound(cfg *config.Config, roundID int64) (System
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	status := SystemPackageUpdateStatus{ID: id, Status: "running", Stage: "queued", MessageKey: "settings.system_update_status_queued", StartedAt: now, UpdatedAt: now}
+	status := SystemPackageUpdateStatus{ID: id, Status: "running", Stage: "queued", MaintenanceRoundID: roundID, MessageKey: "settings.system_update_status_queued", StartedAt: now, UpdatedAt: now}
 	if err := writePanelDBRestoreJSON(planPath, plan); err != nil {
 		return SystemPackageUpdateStatus{}, err
 	}
@@ -310,9 +348,16 @@ func startSystemPackageUpdateForRound(cfg *config.Config, roundID int64) (System
 
 // RefreshSystemPackageIndexes updates APT metadata only; it never installs packages.
 func RefreshSystemPackageIndexes() error {
-	ctx, cancel := context.WithTimeout(context.Background(), systemPackageIndexRefreshTimeout)
+	return refreshSystemPackageIndexes(context.Background())
+}
+
+func refreshSystemPackageIndexes(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, systemPackageIndexRefreshTimeout)
 	defer cancel()
 	lock, err := acquireSystemPackageLock(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errSystemPackageUpdateBusy
+	}
 	if err != nil {
 		return err
 	}
@@ -331,6 +376,62 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 	}
 	defer os.Remove(plan.PlanPath)
 	var maintenanceDB *sql.DB
+	started := time.Now().UTC().Format(time.RFC3339)
+	transcript, err := openSystemUpdateLog(filepath.Dir(plan.StatusPath), plan.ID)
+	if err != nil {
+		log.Printf("无法保存系统更新日志: %v", err)
+		transcript = &systemUpdateLog{}
+	} else {
+		defer transcript.close()
+	}
+	origin := "manual"
+	if plan.MaintenanceRoundID > 0 {
+		origin = "automatic"
+	}
+	_, _ = fmt.Fprintf(transcript, "WP Panel system package update %s (%s, %s)\n", plan.ID, origin, started)
+	if release, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, line := range strings.Split(string(release), "\n") {
+			if strings.HasPrefix(line, "PRETTY_NAME=") {
+				_, _ = fmt.Fprintln(transcript, line)
+				break
+			}
+		}
+	}
+	writeStatus := func(status, stage, messageKey string, removalPackages []string, commandErr error) error {
+		code, pkg := "", ""
+		if status == "failed" {
+			var exit *exec.ExitError
+			if errors.Is(commandErr, context.Canceled) || errors.Is(commandErr, context.DeadlineExceeded) ||
+				(errors.As(commandErr, &exit) && exit.ExitCode() < 0) {
+				code = "installation_interrupted"
+			} else if errors.Is(commandErr, errSystemPackageUpdateBusy) {
+				code = "installation_busy"
+			} else {
+				code, pkg = classifySystemUpdateFailure(stage, string(transcript.last))
+			}
+		} else if status == "blocked" {
+			code = "installation_removal"
+		}
+		if status == "failed" || status == "blocked" || status == "deferred" {
+			_, _ = fmt.Fprintf(transcript, "\nResult: %s (%s)\n", status, stage)
+		}
+		state := SystemPackageUpdateStatus{ID: plan.ID, MaintenanceRoundID: plan.MaintenanceRoundID, Status: status, Stage: stage, MessageKey: messageKey, StartedAt: started, UpdatedAt: time.Now().UTC().Format(time.RFC3339), RemovalPackages: removalPackages, FailureCode: code, FailurePackage: pkg}
+		if err := writePanelDBRestoreJSON(plan.StatusPath, state); err != nil {
+			return err
+		}
+		if code != "" && maintenanceDB != nil {
+			if err := finishMaintenanceInstallRound(maintenanceDB, systemMaintenanceAction{ID: plan.MaintenanceRoundID}, state); err != nil {
+				log.Printf("记录自动更新结果失败: %v", err)
+			}
+		}
+		return nil
+	}
+	fail := func(stage, messageKey string, cause error) error {
+		if err := writeStatus("failed", stage, messageKey, nil, cause); err != nil {
+			return err
+		}
+		return errors.New(messageKey)
+	}
 	if plan.MaintenanceRoundID > 0 {
 		var release func()
 		var reason string
@@ -348,7 +449,8 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 				status = "failed"
 				key = "settings.system_update_status_start_failed"
 			}
-			writeErr := writePanelDBRestoreJSON(plan.StatusPath, SystemPackageUpdateStatus{ID: plan.ID, Status: status, Stage: "start", MessageKey: key, StartedAt: time.Now().UTC().Format(time.RFC3339), UpdatedAt: time.Now().UTC().Format(time.RFC3339)})
+			_, _ = fmt.Fprintln(transcript, "Maintenance gate:", reason)
+			writeErr := writeStatus(status, "start", key, nil, err)
 			if err != nil {
 				return err
 			}
@@ -362,18 +464,9 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 		}
 		defer lock.Close()
 		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			_ = writePanelDBRestoreJSON(plan.StatusPath, SystemPackageUpdateStatus{ID: plan.ID, Status: "failed", Stage: "start", MessageKey: "settings.system_update_status_start_failed", UpdatedAt: time.Now().UTC().Format(time.RFC3339)})
-			return errors.New("another system update is running")
+			return fail("start", "settings.system_update_status_start_failed", errSystemPackageUpdateBusy)
 		}
 		defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	}
-	started := time.Now().UTC().Format(time.RFC3339)
-	writeStatus := func(status, stage, messageKey string, removalPackages []string) error {
-		return writePanelDBRestoreJSON(plan.StatusPath, SystemPackageUpdateStatus{ID: plan.ID, Status: status, Stage: stage, MessageKey: messageKey, StartedAt: started, UpdatedAt: time.Now().UTC().Format(time.RFC3339), RemovalPackages: removalPackages})
-	}
-	fail := func(stage, messageKey string) error {
-		_ = writeStatus("failed", stage, messageKey, nil)
-		return errors.New(messageKey)
 	}
 	// This runner, not its short-lived systemd-run caller, owns the service
 	// descriptors through package scripts, health checks and final status.
@@ -381,16 +474,17 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 	if err != nil {
 		if plan.MaintenanceRoundID > 0 && errors.Is(err, errServiceControlBusy) {
 			if err := deferMaintenanceRound(maintenanceDB, &systemMaintenanceAction{ID: plan.MaintenanceRoundID}, "maintenance_busy"); err != nil {
-				return fail("start", "settings.system_update_status_start_failed")
+				return fail("start", "settings.system_update_status_start_failed", err)
 			}
-			return writeStatus("deferred", "start", "settings.maintenance_install_deferred", nil)
+			return writeStatus("deferred", "start", "settings.maintenance_install_deferred", nil, nil)
 		}
-		_ = writeStatus("failed", "start", "settings.system_update_status_start_failed", nil)
+		_ = writeStatus("failed", "start", "settings.system_update_status_start_failed", nil, err)
 		return err
 	}
 	defer releaseServices()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
+	ctx = context.WithValue(ctx, systemUpdateLogContext{}, transcript)
 	// Preserve intentionally stopped services in automated installations.
 	wasActive := map[string]bool{}
 	if plan.MaintenanceRoundID > 0 {
@@ -398,21 +492,24 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 			wasActive[service] = systemPackageUpdateCommand(ctx, "systemctl", "is-active", "--quiet", service) == nil
 		}
 	}
-	_ = writeStatus("running", "refresh", "settings.system_update_status_refresh", nil)
+	updateLogStage(transcript, "refresh")
+	_ = writeStatus("running", "refresh", "settings.system_update_status_refresh", nil, nil)
 	if err := systemPackageUpdateCommand(ctx, "apt-get", "update"); err != nil {
-		return fail("refresh", "settings.system_update_status_failed")
+		return fail("refresh", "settings.system_update_status_failed", err)
 	}
-	_ = writeStatus("running", "preflight", "settings.system_update_status_preflight", nil)
+	updateLogStage(transcript, "preflight")
+	_ = writeStatus("running", "preflight", "settings.system_update_status_preflight", nil, nil)
 	preflightOutput, err := systemPackageUpdatePreflight(ctx)
+	_, _ = fmt.Fprintln(transcript, preflightOutput)
 	if err != nil {
-		return fail("preflight", "settings.system_update_status_failed")
+		return fail("preflight", "settings.system_update_status_failed", err)
 	}
 	removalPackages, removalPlanned, parseErr := parseAPTPreflightRemovals(preflightOutput)
 	if removalPlanned {
-		return writeStatus("blocked", "preflight", "settings.system_update_status_removal_blocked", removalPackages)
+		return writeStatus("blocked", "preflight", "settings.system_update_status_removal_blocked", removalPackages, nil)
 	}
 	if parseErr != nil {
-		return fail("preflight", "settings.system_update_status_failed")
+		return fail("preflight", "settings.system_update_status_failed", parseErr)
 	}
 	for _, step := range []struct {
 		stage, messageKey, name string
@@ -423,9 +520,10 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 		{"packages", "settings.system_update_status_checking_packages", "dpkg", []string{"--audit"}},
 		{"services", "settings.system_update_status_checking_services", "nginx", []string{"-t"}},
 	} {
-		_ = writeStatus("running", step.stage, step.messageKey, nil)
+		updateLogStage(transcript, step.stage+" / "+step.name)
+		_ = writeStatus("running", step.stage, step.messageKey, nil, nil)
 		if err := systemPackageUpdateCommand(ctx, step.name, step.args...); err != nil {
-			return fail(step.stage, "settings.system_update_status_failed")
+			return fail(step.stage, "settings.system_update_status_failed", err)
 		}
 	}
 	for _, service := range []string{"nginx", "php8.3-fpm", "mariadb", "redis-server", "wp-panel"} {
@@ -433,7 +531,14 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 			continue
 		}
 		if err := systemPackageUpdateCommand(ctx, "systemctl", "is-active", "--quiet", service); err != nil {
-			return fail("services", "settings.system_update_status_health_failed")
+			return fail("services", "settings.system_update_status_health_failed", err)
+		}
+	}
+	verified := time.Now().UTC()
+	_, _ = fmt.Fprintln(transcript, "\nResult: packages and services checked")
+	if maintenanceDB != nil {
+		if err := completePackageMaintenanceNotices(maintenanceDB, "", verified); err != nil {
+			log.Printf("记录系统软件包恢复失败: %v", err)
 		}
 	}
 	messageKey := "settings.system_update_status_success"
@@ -445,12 +550,13 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 	if rebootRequired {
 		bootID, _ = systemPackageBootID()
 	}
-	status := SystemPackageUpdateStatus{ID: plan.ID, Status: "success", Stage: "complete", MessageKey: messageKey, StartedAt: started, UpdatedAt: time.Now().UTC().Format(time.RFC3339), RebootRequired: rebootRequired, BootID: bootID}
+	status := SystemPackageUpdateStatus{ID: plan.ID, MaintenanceRoundID: plan.MaintenanceRoundID, Status: "success", Stage: "complete", MessageKey: messageKey, StartedAt: started, UpdatedAt: verified.Format(time.RFC3339), VerifiedAt: verified.Format(time.RFC3339Nano), RebootRequired: rebootRequired, BootID: bootID}
 	if plan.MaintenanceRoundID > 0 {
 		err = sealMaintenanceRound(ctx, maintenanceDB, plan.MaintenanceRoundID)
 		if err != nil {
 			// Package installation succeeded independently of runtime inspection.
 			// Preserve its reboot hint even when the scope cannot be sealed.
+			_, _ = fmt.Fprintln(transcript, "Runtime verification pending")
 			status.MessageKey = "settings.system_update_status_runtime_unknown"
 			if writeErr := writePanelDBRestoreJSON(plan.StatusPath, status); writeErr != nil {
 				return writeErr
@@ -464,10 +570,7 @@ func RunSystemPackageUpdatePlan(planPath string) error {
 
 func runSystemPackageUpdatePreflight(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(ctx, "env", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-s", "full-upgrade").CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("apt-get preflight failed: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
+	return string(out), errors.Join(err, ctx.Err())
 }
 
 var aptRemovalSummaryPattern = regexp.MustCompile(`(?m)(?:^|[^0-9])([0-9]+) to remove(?:[,. ]|$)`)
@@ -620,7 +723,22 @@ func currentBootID() (string, error) {
 }
 
 func runSystemPackageUpdateCommand(ctx context.Context, name string, args ...string) error {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if transcript := systemUpdateLogFromContext(ctx); transcript != nil {
+		_, _ = fmt.Fprintf(transcript, "$ %s %s\n", name, strings.Join(args, " "))
+		transcript.last = transcript.last[:0]
+		cmd.Env = append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive")
+		cmd.Stdout, cmd.Stderr = transcript, transcript
+		if err := cmd.Run(); err != nil {
+			_, _ = fmt.Fprintf(transcript, "\n%s\n", err)
+			return errors.Join(err, ctx.Err())
+		}
+		if name == "dpkg" && strings.TrimSpace(string(transcript.last)) != "" {
+			return errors.New("dpkg reports unfinished packages")
+		}
+		return nil
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}

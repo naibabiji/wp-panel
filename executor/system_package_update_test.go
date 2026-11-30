@@ -141,8 +141,9 @@ func TestRefreshSystemPackageIndexesOnlyRunsAptGetUpdate(t *testing.T) {
 }
 
 func TestRefreshSystemPackageIndexesReturnsCommandFailure(t *testing.T) {
-	oldCommand := systemPackageUpdateCommand
-	t.Cleanup(func() { systemPackageUpdateCommand = oldCommand })
+	oldCommand, oldLock := systemPackageUpdateCommand, systemPackageUpdateLockPath
+	systemPackageUpdateLockPath = filepath.Join(t.TempDir(), "update.lock")
+	t.Cleanup(func() { systemPackageUpdateCommand, systemPackageUpdateLockPath = oldCommand, oldLock })
 	wantErr := errors.New("source refresh failed")
 	systemPackageUpdateCommand = func(context.Context, string, ...string) error { return wantErr }
 	if err := RefreshSystemPackageIndexes(); !errors.Is(err, wantErr) {

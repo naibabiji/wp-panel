@@ -28,11 +28,12 @@ func notifyMaintenanceActions(ctx context.Context, db *sql.DB, actions []systemM
 		if next, err := time.Parse(time.RFC3339, a.NotifyAfter); err == nil && maintenanceClock().Before(next) {
 			continue
 		}
-		eligible := (a.Kind == "notice" && a.Target == "migration") || ((a.Kind == "service" || a.Kind == "reboot") && (a.Status == "failed" || a.Status == "unknown"))
+		packageNotice := a.Kind == "notice" && strings.HasPrefix(a.Target, packageNoticePrefix)
+		eligible := (packageNotice && a.Status == "failed") || (a.Kind == "notice" && a.Target == "migration") || ((a.Kind == "service" || a.Kind == "reboot") && (a.Status == "failed" || a.Status == "unknown"))
 		if a.Kind == "round" && a.Status == "succeeded" {
 			eligible = true
 		}
-		if a.Kind == "round" && (a.Status == "failed" || a.Status == "unknown") {
+		if a.Kind == "round" && !strings.HasPrefix(a.MessageCode, "installation_") && (a.Status == "failed" || a.Status == "unknown") {
 			var children int
 			if err := db.QueryRow(`SELECT COUNT(*) FROM system_maintenance_actions WHERE round_id=? AND kind IN ('service','reboot') AND status IN ('failed','unknown')`, a.ID).Scan(&children); err != nil {
 				return err
@@ -56,7 +57,15 @@ func notifyMaintenanceActions(ctx context.Context, db *sql.DB, actions []systemM
 		reason := i18n.T(i18n.DefaultLang, SystemMaintenanceReasonKey(a.MessageCode))
 		title := "自动维护需要关注"
 		message := fmt.Sprintf("自动系统维护：%s，%s。请在设置的系统更新卡片查看动作结果。", a.Target, reason)
-		if a.Kind == "notice" {
+		if packageNotice {
+			title = "系统更新需要处理"
+			if _, pkg, _ := strings.Cut(strings.TrimPrefix(a.Target, packageNoticePrefix), "/"); pkg != "" {
+				message = fmt.Sprintf("软件包 %s：%s", pkg, reason)
+			} else {
+				message = reason
+			}
+			message += "。请在「设置 → 系统更新」查看日志，或复制诊断供排查。"
+		} else if a.Kind == "notice" {
 			title = "自动维护设置已迁移"
 			message = "原系统自动安装已升级为完整自动维护：默认按服务器时区 04:00–06:00 安装更新，并在必要时重启服务或服务器；可在设置中关闭或调整。"
 		}

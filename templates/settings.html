@@ -281,6 +281,20 @@
                 <p x-show="count > 0" class="text-xs text-yellow-500 mt-2">{{t .Lang "settings.system_update_warning"}}</p>
                 <p x-show="msg" class="text-sm mt-2" :class="lastTaskStatus === 'deferred' ? 'text-yellow-500' : (ok ? 'text-green-400' : 'text-red-400')" x-text="msg"></p>
 
+                <p x-show="grubPending" class="text-xs text-yellow-400 mt-2">{{t .Lang "settings.system_update_grub_pending"}}</p>
+                <details @toggle="if ($el.open) loadUpdateLogs()" class="mt-2 text-xs text-gray-300">
+                    <summary class="cursor-pointer">{{t .Lang "settings.system_update_logs"}}</summary>
+                    <p x-show="logsLoaded && !updateLogs.length" class="mt-2">{{t .Lang "settings.system_update_log_missing"}}</p>
+                    <template x-for="entry in updateLogs" :key="entry.id">
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                            <span x-text="formatSettingsTime(entry.started_at)"></span>
+                            <button type="button" @click="copyUpdateLog(entry.id)" class="btn-secondary text-xs">{{t .Lang "settings.system_update_log_copy"}}</button>
+                            <a :href="updateLogURL(entry.id)" class="btn-secondary text-xs">{{t .Lang "settings.system_update_log_download"}}</a>
+                        </div>
+                    </template>
+                </details>
+                <textarea x-show="diagnosticText" x-model="diagnosticText" readonly rows="8" class="w-full mt-2 font-mono text-xs" aria-label="{{t .Lang "settings.system_update_log_copy"}}"></textarea>
+
                 <div x-cloak x-show="removalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" @click.self="removalOpen = false" @keydown.escape.window="removalOpen = false">
                     <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-xl w-full max-w-xl max-h-[85vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="system-update-removal-title">
                         <div class="flex items-center justify-between border-b border-gray-700 px-5 py-4">
@@ -1118,6 +1132,10 @@ function systemUpdate() {
         pollTimer: null,
         lastTaskStatus: 'idle',
         lastCompletedID: '',
+        grubPending: false,
+        updateLogs: [],
+        logsLoaded: false,
+        diagnosticText: '',
         init() {
             this.resume();
             this.loadAutoSettings();
@@ -1128,6 +1146,28 @@ function systemUpdate() {
         maintenanceStateText(status) {
             const states = {not_checked: t('settings.maintenance_state_not_checked'), checked: t('settings.maintenance_state_checked'), waiting: t('settings.maintenance_state_waiting'), busy: t('settings.maintenance_state_busy'), unknown: t('settings.maintenance_state_unknown'), attention: t('settings.maintenance_state_attention'), reboot_unknown: t('settings.maintenance_state_reboot_unknown'), pending: t('settings.maintenance_state_waiting'), requested: t('settings.maintenance_state_requested'), failed: t('settings.maintenance_state_failed'), succeeded: t('settings.maintenance_state_completed')};
             return states[status] || states.unknown;
+        },
+        updateLogURL(id) {
+            return (document.body.dataset.panelPrefix || '') + '/api/system/updates/logs/' + encodeURIComponent(id);
+        },
+        async loadUpdateLogs() {
+            try {
+                const r = await api('/system/updates/logs');
+                this.updateLogs = r.data.tasks || [];
+                this.logsLoaded = true;
+            } catch(e) { showToast(e.message, 'error'); }
+        },
+        async copyUpdateLog(id) {
+            try {
+                const r = await api('/system/updates/logs/' + encodeURIComponent(id) + '?diagnostic=1');
+                this.diagnosticText = t('settings.system_update_log_ai_intro') + '\n\n' + r.data.text;
+                if (navigator.clipboard) {
+                    try {
+                        await navigator.clipboard.writeText(this.diagnosticText);
+                        showToast(t('settings.maintenance_diagnosis_copied'), 'success');
+                    } catch(e) { /* The read-only text remains available for manual copy. */ }
+                }
+            } catch(e) { showToast(e.message, 'error'); }
         },
         async copyMaintenanceDiagnosis() {
             const result = this.maintenanceInspection;
@@ -1234,9 +1274,13 @@ function systemUpdate() {
             }
         },
         applyStatus(status) {
+            const previousStatus = this.lastTaskStatus;
             this.lastTaskStatus = status.status || 'idle';
+            if (Object.hasOwn(status, 'grub_pending')) this.grubPending = status.grub_pending === true;
+            if (this.logsLoaded && previousStatus !== this.lastTaskStatus) this.loadUpdateLogs();
             this.maintenanceActions = status.maintenance_actions || [];
             this.maintenanceInspection = status.maintenance_inspection || {status: 'not_checked'};
+            if (this.grubPending) this.maintenanceInspection.manual_reboot = false;
             this.maintenanceUnavailable = status.maintenance_unavailable === true;
             this.maintenanceNotifications = status.maintenance_notifications_configured === true;
             this.updating = status.status === 'running';

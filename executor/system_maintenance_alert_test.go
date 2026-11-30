@@ -300,7 +300,7 @@ func TestMaintenanceRoundRecoveryRequiresPostActionSample(t *testing.T) {
 
 func TestMaintenanceUnknownDeadlineWithoutRoundSurvivesRestart(t *testing.T) {
 	f, monitor, mail, webhook := maintenanceAlertFixture(t)
-	setSecuritySetting("alert_notification_mode", "actionable")
+	setSecuritySetting("alert_notification_mode", "detailed")
 	db := database.GetDB()
 	if err := SaveSystemMaintenancePolicy(db, SystemMaintenancePolicy{Enabled: true, Mode: "scheduled", Window: "04:00-06:00"}); err != nil {
 		t.Fatal(err)
@@ -384,7 +384,7 @@ func TestMaintenanceRecoveryRetriesOnlyFailedTargetAfterRestart(t *testing.T) {
 
 func TestMaintenanceUnknownDeadlineWithStaleSnapshot(t *testing.T) {
 	f, monitor, mail, _ := maintenanceAlertFixture(t)
-	setSecuritySetting("alert_notification_mode", "actionable")
+	setSecuritySetting("alert_notification_mode", "detailed")
 	db := database.GetDB()
 	if err := SaveSystemMaintenancePolicy(db, SystemMaintenancePolicy{Enabled: true, Mode: "immediate", Window: "04:00-06:00"}); err != nil {
 		t.Fatal(err)
@@ -406,15 +406,15 @@ func TestMaintenanceUnknownDeadlineWithStaleSnapshot(t *testing.T) {
 	// An early APT error leaves the last sample intact rather than clearing it.
 	f.now = first.Add(6*time.Hour - time.Second)
 	run()
-	if len(*mail) != 0 {
-		t.Fatalf("notified before the deadline: %v", *mail)
+	if len(*mail) != 1 || !strings.Contains((*mail)[0], "自动维护待确认") {
+		t.Fatalf("expected only the detailed first notice before the deadline: %v", *mail)
 	}
 	monitor = &maintenanceAlertMonitor{rule: alertRule{key: maintenanceAlertKey}}
 	loadAlertRuntimeState([]*alertRule{&monitor.rule})
 	f.now = first.Add(6 * time.Hour)
 	run()
 	run()
-	if len(*mail) != 1 || !strings.Contains((*mail)[0], "复查长期未完成") {
+	if len(*mail) != 2 || !strings.Contains((*mail)[1], "复查长期未完成") {
 		t.Fatalf("stale sample must trigger one deadline notification: %v", *mail)
 	}
 }
@@ -447,6 +447,14 @@ func TestMaintenanceIndependentlyConfirmedProblemsCanNotify(t *testing.T) {
 			f.now = first.Add(6 * time.Hour)
 			scan("mapping_path_missing", nil)
 			original := len(*mail)
+			if mode == "actionable" {
+				f.now = first.Add(72 * time.Hour)
+				scan("mapping_path_missing", map[string]string{"dbus.service": "non_host_view"})
+				if len(*mail) != 0 {
+					t.Fatalf("uncertain runtime evidence must stay in the panel: %v", *mail)
+				}
+				return
+			}
 			if original == 0 {
 				t.Fatal("original problem did not notify")
 			}

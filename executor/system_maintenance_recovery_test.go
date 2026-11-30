@@ -112,8 +112,12 @@ func TestMaintenanceAutomaticInstallFailureDoesNotLoopEveryTick(t *testing.T) {
 		f.installs++
 		return SystemPackageUpdateStatus{}, errors.New("cannot start")
 	}
-	if err := runMaintenanceCycle(context.Background(), cfg, true); err == nil {
-		t.Fatal("missing install start error")
+	if err := runMaintenanceCycle(context.Background(), cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	var status, code string
+	if err := database.GetDB().QueryRow(`SELECT status,message_code FROM system_maintenance_actions WHERE kind='round'`).Scan(&status, &code); err != nil || status != "failed" || code != "installation_failed" {
+		t.Fatalf("unexpected install receipt: %s %s %v", status, code, err)
 	}
 	f.now = f.now.Add(10 * time.Minute)
 	if err := runMaintenanceCycle(context.Background(), cfg, true); err != nil {

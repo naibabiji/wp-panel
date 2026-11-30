@@ -313,6 +313,8 @@ var i18nKeys = []string{
 	"settings.system_update_status_checking_packages",
 	"settings.system_update_status_checking_services",
 	"settings.system_update_status_failed",
+	"settings.system_update_log_missing",
+	"settings.system_update_log_ai_intro",
 	"settings.system_update_status_health_failed",
 	"settings.system_update_status_interrupted",
 	"settings.system_update_status_preflight",
@@ -1997,6 +1999,8 @@ func SetupRouter(cfg *config.Config, tmplFS embed.FS, staticFS embed.FS, version
 	protected.GET("/api/system/updates", sysUpdateHandler.Check)
 	protected.POST("/api/system/updates/refresh", sysUpdateHandler.Refresh)
 	protected.GET("/api/system/updates/status", sysUpdateHandler.Status)
+	protected.GET("/api/system/updates/logs", sysUpdateHandler.Logs)
+	protected.GET("/api/system/updates/logs/:id", sysUpdateHandler.Log)
 	protected.POST("/api/system/updates/do", sysUpdateHandler.Update)
 	protected.POST("/api/system/maintenance/retry", sysUpdateHandler.RetryMaintenance)
 

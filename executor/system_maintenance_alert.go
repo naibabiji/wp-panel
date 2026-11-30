@@ -150,6 +150,10 @@ func (m *maintenanceAlertMonitor) evaluate(db *sql.DB, actions []systemMaintenan
 		// A related round waits for newer evidence before choosing its message.
 		return round.ID, nil
 	}
+	detailed := detailedNotifications()
+	if !detailed && (inspection.Status == "unknown" || inspection.sampledAt.IsZero()) {
+		return 0, nil
+	}
 	deadline := maintenanceUnknownDeadline(policy, location, r.pendingSince)
 	observing := state.Kind == "unknown" || (!r.firing && !r.pendingSince.IsZero())
 	if observing && !state.Reminded && policy.Enabled && !r.pendingSince.IsZero() &&
@@ -335,7 +339,13 @@ func maintenanceActiveActions(actions []systemMaintenanceAction, status SystemPa
 		if a.Kind == "service" || a.Kind == "reboot" {
 			ids = append(ids, a.ID)
 		}
-		if a.Kind == "round" && !foundInstall && strings.HasPrefix(a.MessageCode, "installation_") {
+		if a.Kind == "notice" && strings.HasPrefix(a.Target, packageNoticePrefix) {
+			ids = append(ids, a.ID)
+		}
+		// Pre-upgrade installation failures have no finished receipt or
+		// incident row. Retain their active state until a verified install so
+		// an ordinary runtime scan cannot send a false recovery on upgrade.
+		if a.Kind == "round" && a.FinishedAt == "" && !foundInstall && strings.HasPrefix(a.MessageCode, "installation_") && a.MessageCode != "installation_grub" {
 			foundInstall = true
 			started, startErr := time.Parse(time.RFC3339Nano, status.StartedAt)
 			roundAt, roundErr := time.Parse(time.RFC3339Nano, a.RequestedAt)

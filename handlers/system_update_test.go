@@ -5,13 +5,17 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/naibabiji/wp-panel/config"
 	"github.com/naibabiji/wp-panel/executor"
+	"github.com/naibabiji/wp-panel/middleware"
 )
 
 func TestSystemUpdateStatusResponseIncludesRemovalSafetyDetails(t *testing.T) {
@@ -175,4 +179,45 @@ func restoreSystemPackageCache(expireAt time.Time, pkgs []systemPackage) {
 	sysPkgCache.expireAt = expireAt
 	sysPkgCache.pkgs = pkgs
 	sysPkgCache.mu.Unlock()
+}
+
+func TestSystemUpdateLogDownloadAndDiagnosticAreSessionProtected(t *testing.T) {
+	cfg := &config.Config{Panel: config.PanelConfig{DataDir: t.TempDir()}}
+	logDir := filepath.Join(cfg.Panel.DataDir, "system-update-logs")
+	if err := os.Mkdir(logDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const id = "1796011587262507911"
+	const raw = "Password: test-secret\n/dev/vda does not exist\n"
+	if err := os.WriteFile(filepath.Join(logDir, id+".log"), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := &SystemUpdateHandler{Config: cfg}
+	r := gin.New()
+	r.GET("/api/system/updates/logs/:id", middleware.SessionRequired(), h.Log)
+	path := "/api/system/updates/logs/" + id
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	out := httptest.NewRecorder()
+	r.ServeHTTP(out, req)
+	if out.Code != http.StatusUnauthorized || strings.Contains(out.Body.String(), "test-secret") {
+		t.Fatalf("unprotected log: %d %s", out.Code, out.Body.String())
+	}
+	session := middleware.GlobalSessionStore.Create("test-admin")
+	t.Cleanup(func() { middleware.GlobalSessionStore.Delete(session.Token) })
+	request := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: "wp_session", Value: session.Token})
+		out := httptest.NewRecorder()
+		r.ServeHTTP(out, req)
+		return out
+	}
+	out = request(path)
+	if out.Code != http.StatusOK || out.Body.String() != raw ||
+		!strings.Contains(out.Header().Get("Content-Disposition"), "attachment") || out.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected download: %d %v %s", out.Code, out.Header(), out.Body.String())
+	}
+	out = request(path + "?diagnostic=1")
+	if out.Code != http.StatusOK || strings.Contains(out.Body.String(), "test-secret") || !strings.Contains(out.Body.String(), "/dev/vda") {
+		t.Fatalf("unexpected diagnostic result: %d %s", out.Code, out.Body.String())
+	}
 }

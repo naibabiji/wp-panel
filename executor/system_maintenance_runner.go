@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -158,6 +159,17 @@ func runMaintenanceCycle(ctx context.Context, cfg *config.Config, force bool) er
 	if err != nil {
 		return err
 	}
+	// Retry recording verified package recovery after a transient DB error.
+	if receipt := ReadSystemPackageUpdateStatus(cfg); receipt.Status == "success" {
+		if checkedAt, err := time.Parse(time.RFC3339Nano, receipt.VerifiedAt); err == nil {
+			if err := completePackageMaintenanceNotices(db, "", checkedAt); err != nil {
+				return err
+			}
+		}
+		if err := retireLegacyMaintenanceInstallRounds(db, receipt); err != nil {
+			return err
+		}
+	}
 	// Accepted actions must be reconciled even if authorization was disabled.
 	actions, err := loadMaintenanceActions(db)
 	if err != nil {
@@ -215,22 +227,16 @@ func runMaintenanceCycle(ctx context.Context, cfg *config.Config, force bool) er
 			}
 			if err != nil {
 				recordSystemPackageAutoCheck("update_not_started", 0, "更新任务未能启动，请查看系统更新卡片")
-				return err
+				return finishMaintenanceInstallRound(db, *round, SystemPackageUpdateStatus{MaintenanceRoundID: round.ID, Status: "failed", Stage: "start"})
 			}
 			setSecuritySetting("system_package_auto_check_status", "update_started")
 			return nil
 		}
-		// A successful runner seals the round before it writes success. A
-		// missing seal after completion is unknown, never overtime permission.
-		result, err := db.Exec(`UPDATE system_maintenance_actions SET status='unknown',message_code='installation_interrupted',overtime_allowed=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND phase='install' AND status='pending'`, round.ID)
-		if err != nil {
+		// Success seals this round first. Never use another job's receipt.
+		if err := finishMaintenanceInstallRound(db, *round, status); err != nil {
 			return err
 		}
-		if n, err := result.RowsAffected(); err != nil {
-			return err
-		} else if n == 1 {
-			setSecuritySetting("system_package_auto_check_status", "update_started")
-		}
+		setSecuritySetting("system_package_auto_check_status", "update_started")
 		return nil
 	}
 	if !force && maintenanceClock().Sub(maintenanceLastScan) < systemMaintenanceObservationInterval {
@@ -262,9 +268,12 @@ func runMaintenanceCycle(ctx context.Context, cfg *config.Config, force bool) er
 				return err
 			}
 			if _, err := maintenanceStartInstall(cfg, r.ID); err != nil {
+				code := ""
+				if errors.Is(err, errSystemPackageUpdateBusy) {
+					code = "installation_busy"
+				}
 				recordSystemPackageAutoCheck("update_not_started", countAPTUpgradablePackages(out), "更新任务未能启动，请查看系统更新卡片")
-				_, _ = db.Exec(`UPDATE system_maintenance_actions SET status='failed',message_code='installation_failed',overtime_allowed=0 WHERE id=?`, r.ID)
-				return err
+				return finishMaintenanceInstallRound(db, r, SystemPackageUpdateStatus{MaintenanceRoundID: r.ID, Status: "failed", Stage: "start", FailureCode: code})
 			}
 			recordSystemPackageAutoCheck("update_started", countAPTUpgradablePackages(out), "")
 			maintenanceObserver.previous = maintenanceRuntimeSnapshot{}
@@ -290,6 +299,16 @@ func runMaintenanceCycle(ctx context.Context, cfg *config.Config, force bool) er
 	current, err := classifyMaintenanceTargets(ctx, snapshot)
 	if err != nil {
 		return err
+	}
+	grubPending := false
+	for _, target := range current {
+		if target.Kind == "reboot" {
+			grubPending, _ = SystemUpdateGRUBPending(ctx)
+			break
+		}
+	}
+	if grubPending {
+		current = slices.DeleteFunc(current, func(target maintenanceTarget) bool { return target.Kind == "reboot" })
 	}
 	snapshot.pendingAction = len(current) > 0
 	if err := resolveExternallyCompletedMaintenance(ctx, cfg, actions, snapshot); err != nil {
@@ -330,6 +349,16 @@ func runMaintenanceCycle(ctx context.Context, cfg *config.Config, force bool) er
 	var scope []maintenanceTarget
 	if err := json.Unmarshal([]byte(round.EvidenceJSON), &scope); err != nil {
 		return err
+	}
+	pausedReboot := false
+	if grubPending {
+		scope = slices.DeleteFunc(scope, func(target maintenanceTarget) bool {
+			if target.Kind == "reboot" {
+				pausedReboot = true
+				return true
+			}
+			return false
+		})
 	}
 	if !allowed && !manual && !round.OvertimeAllowed {
 		return nil
@@ -413,6 +442,8 @@ func runMaintenanceCycle(ctx context.Context, cfg *config.Config, force bool) er
 		_, err = db.Exec(`UPDATE system_maintenance_actions SET status='failed',overtime_allowed=0,message_code='needs_attention',updated_at=CURRENT_TIMESTAMP WHERE id=?`, round.ID)
 	} else if unknown {
 		_, err = db.Exec(`UPDATE system_maintenance_actions SET status='unknown',overtime_allowed=0,message_code='needs_attention',updated_at=CURRENT_TIMESTAMP WHERE id=?`, round.ID)
+	} else if !remaining && pausedReboot {
+		_, err = db.Exec(`UPDATE system_maintenance_actions SET status='failed',message_code='installation_grub',overtime_allowed=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'`, round.ID)
 	} else if !remaining {
 		_, err = db.Exec(`UPDATE system_maintenance_actions SET status='succeeded',evidence_json='[]',overtime_allowed=0,finished_at=?,message_code='completed',updated_at=CURRENT_TIMESTAMP WHERE id=?`, maintenanceClock().UTC().Format(time.RFC3339Nano), round.ID)
 	}
@@ -557,6 +588,15 @@ func executeMaintenanceTarget(ctx context.Context, cfg *config.Config, round *sy
 	if target.Kind == "service" && !retry {
 		if err := maintenanceCommand(ctx, "systemctl", "is-active", "--quiet", target.Target); err != nil {
 			return false, errors.New("service was not active; automatic start refused")
+		}
+	}
+	if target.Kind == "reboot" && needsReboot {
+		grubPending, err := SystemUpdateGRUBPending(ctx)
+		if err != nil {
+			return true, deferMaintenanceRound(db, round, "grub_check_unavailable")
+		}
+		if grubPending {
+			return true, nil
 		}
 	}
 	a, claimed, err := claimMaintenanceActionWithHealth(db, target.Kind, target.Target, evidence, boot, maintenanceClock(), health)
