@@ -102,8 +102,10 @@ func TestAIDevelopmentCredentialPackageUsesConfiguredPortAndPrivateMode(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), "Port 2222") || !strings.Contains(string(content), "HostName 203.0.113.10") {
-		t.Fatalf("unexpected ssh_config: %s", content)
+	for _, required := range []string{"Host wp-panel-ai\n", "HostName 203.0.113.10", "Port 2222", "HostKeyAlias wp-panel-ai-target", "StrictHostKeyChecking yes", "ConnectTimeout 15"} {
+		if !strings.Contains(string(content), required) {
+			t.Fatalf("ssh_config missing %q: %s", required, content)
+		}
 	}
 	if strings.Contains(string(content), "IdentityFile") {
 		t.Fatalf("ssh_config must not rely on a working-directory-relative IdentityFile: %s", content)
@@ -131,9 +133,26 @@ func TestAIDevelopmentCredentialPackageUsesConfiguredPortAndPrivateMode(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"approval required", "socket: Operation not permitted", "ControlMaster=no", "normal WSL/terminal", "Do not change the server or use root", "`bash .wp-panel-ai/connect.sh", "`ssh -vvv"} {
+	for _, required := range []string{"approval required", "socket: Operation not permitted", "normal local terminal", "Host key verification failed", "Permission denied (publickey)", "scp -v", "subsystem error", "ssh -vvv -o ControlMaster=no", "mktemp -d", "sha256sum", "tar -tzf", "rmdir"} {
 		if !strings.Contains(string(connectionGuide), required) {
 			t.Fatalf("CONNECTION.md missing troubleshooting guidance %q: %s", required, connectionGuide)
+		}
+	}
+	for _, name := range []string{"README.md", "AGENTS.md", ".wp-panel-ai/CONNECTION.md"} {
+		document, err := readZipFile(files[prefix+name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, command := range []string{
+			`bash .wp-panel-ai/connect.sh 'echo SSH_OK'`,
+			`.\.wp-panel-ai\connect.ps1 'echo SSH_OK'`,
+			"scp -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts wp-panel-ai:WP-PANEL-AI-HANDOFF.md ./WP-PANEL-AI-HANDOFF.md",
+			"scp.exe -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts ./handoff.tar.gz 'wp-panel-ai:/tmp/REPLACE_WITH_PRINTED_DIRECTORY/upload.tar.gz'",
+			"own local tool call", "extracted project root",
+		} {
+			if !strings.Contains(string(document), command) {
+				t.Errorf("%s missing %q", name, command)
+			}
 		}
 	}
 	gitignore, err := readZipFile(files[prefix+".gitignore"])
@@ -153,7 +172,7 @@ func TestAIDevelopmentCredentialPackageUsesConfiguredPortAndPrivateMode(t *testi
 	if !strings.Contains(string(connectScript), `chmod 600 "$key" "$known_hosts"`) {
 		t.Fatalf("connect.sh does not secure the private key: %s", connectScript)
 	}
-	for _, required := range []string{`UserKnownHostsFile=$known_hosts`, "known_hosts"} {
+	for _, required := range []string{`cd -- "$credential_dir"`, "UserKnownHostsFile=known_hosts"} {
 		if !strings.Contains(string(connectScript), required) {
 			t.Fatalf("connect.sh missing %q: %s", required, connectScript)
 		}
@@ -162,7 +181,7 @@ func TestAIDevelopmentCredentialPackageUsesConfiguredPortAndPrivateMode(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"icacls.exe", "/inheritance:r", ":(F)", "Position = 0", "ValueFromRemainingArguments", "$RemoteCommand -join ' '", "& ssh.exe @SSHArguments", "UserKnownHostsFile=$KnownHostsPath", "@($KeyPath, $KnownHostsPath)"} {
+	for _, required := range []string{"icacls.exe", "/inheritance:r", ":(F)", "Position = 0", "ValueFromRemainingArguments", "$RemoteCommand -join ' '", "& ssh.exe @SSHArguments", "Push-Location -LiteralPath $CredentialDir", "UserKnownHostsFile=known_hosts", "@($KeyPath, $KnownHostsPath)"} {
 		if !strings.Contains(string(powerShellScript), required) {
 			t.Fatalf("connect.ps1 missing %q: %s", required, powerShellScript)
 		}

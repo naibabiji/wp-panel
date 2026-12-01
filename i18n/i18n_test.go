@@ -3,8 +3,27 @@ package i18n
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestAIDevelopmentFirstPromptsIncludeConnectionCommands(t *testing.T) {
+	for _, lang := range []string{DefaultLang, English} {
+		for _, key := range []string{"ai_development.first_prompt", "ai_development.first_prompt_php"} {
+			prompt := T(lang, key)
+			for _, required := range []string{
+				`bash .wp-panel-ai/connect.sh 'echo SSH_OK'`,
+				`.\.wp-panel-ai\connect.ps1 'echo SSH_OK'`,
+				"scp -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts wp-panel-ai:WP-PANEL-AI-HANDOFF.md",
+				".wp-panel-ai/CONNECTION.md",
+			} {
+				if !strings.Contains(prompt, required) {
+					t.Errorf("%s %s missing %q", lang, key, required)
+				}
+			}
+		}
+	}
+}
 
 func TestNormalizeLang(t *testing.T) {
 	tests := map[string]string{

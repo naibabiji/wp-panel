@@ -287,10 +287,10 @@ func buildAIDevelopmentCredentialPackage(domain, siteType, host string, port int
 		prefix + ".gitignore":                 {content: []byte(".wp-panel-ai/\n"), mode: 0644},
 		prefix + ".wp-panel-ai/id_ed25519":    {content: credential.PrivateKey, mode: 0600},
 		prefix + ".wp-panel-ai/known_hosts":   {content: []byte(knownHosts), mode: 0600},
-		prefix + ".wp-panel-ai/ssh_config":    {content: []byte(fmt.Sprintf("Host wp-panel-ai\n  HostName %s\n  Port %d\n  User %s\n  HostKeyAlias wp-panel-ai-target\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n", host, port, systemUser)), mode: 0600},
+		prefix + ".wp-panel-ai/ssh_config":    {content: []byte(fmt.Sprintf("Host wp-panel-ai\n  HostName %s\n  Port %d\n  User %s\n  HostKeyAlias wp-panel-ai-target\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ConnectTimeout 15\n", host, port, systemUser)), mode: 0600},
 		prefix + ".wp-panel-ai/CONNECTION.md": {content: []byte(buildAIDevelopmentConnectionGuide(domain, host, port, systemUser, webRoot)), mode: 0644},
-		prefix + ".wp-panel-ai/connect.sh":    {content: []byte("#!/bin/sh\nset -eu\ncredential_dir=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nkey=$credential_dir/id_ed25519\nconfig=$credential_dir/ssh_config\nknown_hosts=$credential_dir/known_hosts\n\nfor required_file in \"$key\" \"$config\" \"$known_hosts\"; do\n  if [ ! -f \"$required_file\" ] || [ -L \"$required_file\" ]; then\n    echo \"WP Panel AI connection file is missing or is not a regular file: $required_file\" >&2\n    exit 1\n  fi\ndone\nif ! chmod 600 \"$key\" \"$known_hosts\"; then\n  echo \"Unable to secure the WP Panel AI connection files. Ensure the current user owns them.\" >&2\n  exit 1\nfi\n\nexec ssh -F \"$config\" -i \"$key\" -o \"UserKnownHostsFile=$known_hosts\" wp-panel-ai \"$@\"\n"), mode: 0700},
-		prefix + ".wp-panel-ai/connect.ps1":   {content: []byte("param(\n    [Parameter(Position = 0, ValueFromRemainingArguments = $true)]\n    [string[]]$RemoteCommand\n)\n\n$ErrorActionPreference = 'Stop'\n$CredentialDir = Split-Path -Parent $MyInvocation.MyCommand.Path\n$ConfigPath = Join-Path $CredentialDir 'ssh_config'\n$KeyPath = Join-Path $CredentialDir 'id_ed25519'\n$KnownHostsPath = Join-Path $CredentialDir 'known_hosts'\n$CurrentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name\n\nforeach ($ProtectedPath in @($KeyPath, $KnownHostsPath)) {\n    & icacls.exe $ProtectedPath /inheritance:r /grant:r \"$($CurrentIdentity):(F)\" | Out-Null\n    if ($LASTEXITCODE -ne 0) {\n        throw \"Unable to secure the WP Panel AI connection file: $ProtectedPath\"\n    }\n}\n\n$SSHArguments = @('-F', $ConfigPath, '-i', $KeyPath, '-o', \"UserKnownHostsFile=$KnownHostsPath\", 'wp-panel-ai')\nif ($RemoteCommand.Count -gt 0) {\n    $SSHArguments += ($RemoteCommand -join ' ')\n}\n\n& ssh.exe @SSHArguments\nexit $LASTEXITCODE\n"), mode: 0644},
+		prefix + ".wp-panel-ai/connect.sh":    {content: []byte("#!/bin/sh\nset -eu\ncredential_dir=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nkey=$credential_dir/id_ed25519\nconfig=$credential_dir/ssh_config\nknown_hosts=$credential_dir/known_hosts\n\nfor required_file in \"$key\" \"$config\" \"$known_hosts\"; do\n  if [ ! -f \"$required_file\" ] || [ -L \"$required_file\" ]; then\n    echo \"WP Panel AI connection file is missing or is not a regular file: $required_file\" >&2\n    exit 1\n  fi\ndone\nif ! chmod 600 \"$key\" \"$known_hosts\"; then\n  echo \"Unable to secure the WP Panel AI connection files. Ensure the current user owns them.\" >&2\n  exit 1\nfi\n\ncd -- \"$credential_dir\"\nexec ssh -F \"$config\" -i \"$key\" -o UserKnownHostsFile=known_hosts wp-panel-ai \"$@\"\n"), mode: 0700},
+		prefix + ".wp-panel-ai/connect.ps1":   {content: []byte("param(\n    [Parameter(Position = 0, ValueFromRemainingArguments = $true)]\n    [string[]]$RemoteCommand\n)\n\n$ErrorActionPreference = 'Stop'\n$CredentialDir = Split-Path -Parent $MyInvocation.MyCommand.Path\n$ConfigPath = Join-Path $CredentialDir 'ssh_config'\n$KeyPath = Join-Path $CredentialDir 'id_ed25519'\n$KnownHostsPath = Join-Path $CredentialDir 'known_hosts'\n$CurrentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name\n\nforeach ($ProtectedPath in @($KeyPath, $KnownHostsPath)) {\n    & icacls.exe $ProtectedPath /inheritance:r /grant:r \"$($CurrentIdentity):(F)\" | Out-Null\n    if ($LASTEXITCODE -ne 0) {\n        throw \"Unable to secure the WP Panel AI connection file: $ProtectedPath\"\n    }\n}\n\n$SSHArguments = @('-F', $ConfigPath, '-i', $KeyPath, '-o', 'UserKnownHostsFile=known_hosts', 'wp-panel-ai')\nif ($RemoteCommand.Count -gt 0) {\n    $SSHArguments += ($RemoteCommand -join ' ')\n}\n\nPush-Location -LiteralPath $CredentialDir\ntry {\n    & ssh.exe @SSHArguments\n    $SSHExitCode = $LASTEXITCODE\n} finally {\n    Pop-Location\n}\nexit $SSHExitCode\n"), mode: 0644},
 	}
 	for name, file := range files {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
@@ -309,32 +309,89 @@ func buildAIDevelopmentCredentialPackage(domain, siteType, host string, port int
 	return buffer.Bytes(), nil
 }
 
+const aiDevelopmentConnectionCommands = `Run each command in its own local tool call. Set the tool's working directory to the extracted project root (the folder containing AGENTS.md and .wp-panel-ai). Use a non-interactive remote command for the self-check. Run the SSH and SCP commands directly, without an outer timeout, pipe, or local output redirection. Use the AI tool's normal approval flow if it blocks network access.
+
+### Linux, macOS, or WSL
+
+~~~sh
+bash .wp-panel-ai/connect.sh 'echo SSH_OK'
+~~~
+
+~~~sh
+scp -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts wp-panel-ai:WP-PANEL-AI-HANDOFF.md ./WP-PANEL-AI-HANDOFF.md
+~~~
+
+~~~sh
+scp -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts ./handoff.tar.gz 'wp-panel-ai:/tmp/REPLACE_WITH_PRINTED_DIRECTORY/upload.tar.gz'
+~~~
+
+### Windows PowerShell
+
+~~~powershell
+.\.wp-panel-ai\connect.ps1 'echo SSH_OK'
+~~~
+
+~~~powershell
+scp.exe -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts wp-panel-ai:WP-PANEL-AI-HANDOFF.md ./WP-PANEL-AI-HANDOFF.md
+~~~
+
+~~~powershell
+scp.exe -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts ./handoff.tar.gz 'wp-panel-ai:/tmp/REPLACE_WITH_PRINTED_DIRECTORY/upload.tar.gz'
+~~~
+
+The self-check should print SSH_OK and exit successfully. It also secures the private key before SCP runs. The download example copies the site's handoff into the local project. Keep it local. For the optional upload, prepare the local archive and replace the example destination with the exact remote path from the private-directory example in .wp-panel-ai/CONNECTION.md. Use the same package alias, config, key, and known_hosts for every command. Use a separate destination if a local file already exists.
+
+For other remote commands, pass a single quoted command to the same connect script. Non-interactive commands and SCP may start in the site's SSH home directory. Use the absolute WebRoot from the server handoff when accessing site files.
+`
+
 func buildAIDevelopmentConnectionGuide(domain, host string, port int, systemUser, webRoot string) string {
 	return fmt.Sprintf(`# Connection details
 
-- Site: `+"`%s`"+`
-- Remote WebRoot: `+"`%s`"+`
-- SSH user: `+"`%s`"+`
-- SSH host: `+"`%s`"+`
-- SSH port: `+"`%d`"+`
+- Site: %s
+- Remote WebRoot: %s
+- SSH user: %s
+- SSH host: %s
+- SSH port: %d
 
-Run `+"`bash .wp-panel-ai/connect.sh`"+` on Linux, macOS, or WSL, or `+"`.\\.wp-panel-ai\\connect.ps1`"+` on Windows PowerShell. The package pins the server identity in its own `+"`known_hosts`"+` file, so a new computer does not need a prior global SSH record and must not click through an unknown fingerprint prompt.
+%s
+## Troubleshoot by stage
 
-If connection fails:
+- Local tool approval or socket: If "approval required" or "socket: Operation not permitted" appears before SSH reaches the server, check the AI tool's shell/network approval and try the same command in a normal local terminal for comparison. Run the command on its own first. Use the normal approval flow. Local terminal success points to a local tool restriction.
+- DNS, TCP, or handshake: For a timeout or connection refusal, re-run the same SCP download with scp -v (scp.exe -v on Windows) and the same arguments, or run the SSH diagnostic below. Check that the configured hostname and port are reachable from this client. A hostname that reaches the web panel through an HTTP proxy or CDN may need a direct SSH endpoint. Report an unreachable endpoint to the administrator.
+- Server identity: On "Host key verification failed" or a changed-host-key warning, stop and ask the administrator to verify the correct target and fingerprint. Keep strict host-key checking enabled.
+- Authentication: On "Permission denied (publickey)", check the user configured in the package, whether access is still enabled, whether the package was rotated, and whether the key exists with the permissions applied by the connect script. If package files are missing, extract the full ZIP again.
+- Transfer: If SSH_OK succeeds but copying fails, use scp -v with the same package arguments. After authentication, a subsystem error points to SFTP availability. A missing path or file permission error at that stage calls for checking the absolute remote path, site-user access, and local destination. OpenSSH 9.0 and later use SFTP for SCP by default.
 
-- "Host key verification failed" means the server identity differs from this package. Stop and ask the administrator to verify the server or generate a new package; never disable host-key checking.
-- "Permission denied (publickey)" usually means the package was invalidated, AI access was closed, or the private key permissions are wrong.
-- Timeout, unreachable, or refused errors mean the network, address, port, or SSH service is unavailable.
-- A missing-file message means the ZIP was not fully extracted. Keep all files together and retry.
+~~~sh
+ssh -vvv -o ControlMaster=no -o ControlPath=none -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts wp-panel-ai 'echo SSH_OK'
+~~~
 
-If the local AI tool reports an environment error:
+On Windows, use ssh.exe with the same arguments. When reporting a failure, share the stage and the relevant error without credentials or full diagnostic logs.
 
-- "approval required" while writing to an interactive SSH session is a local AI sandbox or PTY policy error, not a remote website error. Prefer a remote command such as `+"`bash .wp-panel-ai/connect.sh 'echo connected'`"+` or continue in a normal WSL/terminal.
-- "socket: Operation not permitted" before SSH reaches the server is usually a local WSL, sandbox, or connection-proxy restriction. Do not change the server or use root just for this message. In a normal terminal, retry with `+"`ssh -vvv -o ControlMaster=no -o ControlPath=none -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts wp-panel-ai 'echo connected'`"+`.
-- If the normal terminal succeeds, the panel, server, and package are likely working; continue there or report the local AI tool limitation. Only ask the user to run a diagnostic manually after confirming that the failure is local, and do not ask them to run unreviewed site-changing commands.
+## Verify an archive download and upload
 
-After connecting, read `+"`~/WP-PANEL-AI-HANDOFF.md`"+` on the server.
-`, domain, webRoot, systemUser, host, port)
+After the self-check, run this from the local project root. The remote command creates a private temporary directory as the site user and packages only the handoff file as an example. For a real task, select only the authorized, non-secret files needed for that task.
+
+~~~sh
+bash .wp-panel-ai/connect.sh 'set -efu; cd; d=$(mktemp -d /tmp/wp-panel-ai.XXXXXXXX); tar -czf $d/handoff.tar.gz WP-PANEL-AI-HANDOFF.md; sha256sum $d/handoff.tar.gz'
+~~~
+
+On Windows PowerShell, pass that same single-quoted remote command to .\.wp-panel-ai\connect.ps1. The archive source is the handoff file in the SSH login home. The generated temporary path contains no spaces.
+
+Copy the absolute archive path printed alongside the SHA-256 into the download command. Replace the example path with that exact path. On Windows use scp.exe with the same arguments.
+
+~~~sh
+scp -B -F .wp-panel-ai/ssh_config -i .wp-panel-ai/id_ed25519 -o UserKnownHostsFile=.wp-panel-ai/known_hosts 'wp-panel-ai:/tmp/REPLACE_WITH_PRINTED_DIRECTORY/handoff.tar.gz' ./handoff.tar.gz
+~~~
+
+Use sha256sum ./handoff.tar.gz on Linux/WSL, shasum -a 256 ./handoff.tar.gz on macOS, or Get-FileHash -Algorithm SHA256 ./handoff.tar.gz in PowerShell. Compare it with the remote SHA-256, then inspect the archive with tar -tzf ./handoff.tar.gz (tar.exe on Windows). If the task also requires an upload, run the upload example above using the same remote directory. Use the connect script to run sha256sum on the absolute remote upload.tar.gz path and compare it with the local hash. Keep uploads in the private directory until a separate site change is authorized.
+
+After verification, replace REPLACE_WITH_PRINTED_DIRECTORY with the generated directory in the cleanup command. On Windows, pass the same remote command to .\.wp-panel-ai\connect.ps1. If verification fails, keep the temporary files long enough to diagnose or retry the copy. Never include .wp-panel-ai or credentials in a transfer.
+
+~~~sh
+bash .wp-panel-ai/connect.sh 'set -eu; d=/tmp/REPLACE_WITH_PRINTED_DIRECTORY; rm -f $d/handoff.tar.gz $d/upload.tar.gz; rmdir $d'
+~~~
+`, domain, webRoot, systemUser, host, port, aiDevelopmentConnectionCommands)
 }
 
 func buildAIDevelopmentProjectInstructions(domain, siteType, webRoot string) string {
@@ -350,9 +407,10 @@ This package connects to %[2]s. Website files remain on the server at %[3]s.
 
 ## Start here
 
-1. Connect with bash .wp-panel-ai/connect.sh on Linux, macOS, or WSL, or .\.wp-panel-ai\connect.ps1 on Windows PowerShell.
-2. Read ~/WP-PANEL-AI-HANDOFF.md on the server and confirm the site and WebRoot.
-3. When the task involves WP Panel settings or server-level behavior, read ~/WP-PANEL-CAPABILITIES.md before acting or recommending a panel workflow.
+Run the SSH self-check below. Then read ~/WP-PANEL-AI-HANDOFF.md on the server and confirm the site and WebRoot. When the task involves WP Panel settings or server-level behavior, read ~/WP-PANEL-CAPABILITIES.md before acting or recommending a panel workflow.
+
+%s
+See .wp-panel-ai/CONNECTION.md for troubleshooting and the verified transfer workflow.
 
 ## WP Panel boundaries
 
@@ -363,7 +421,7 @@ This package connects to %[2]s. Website files remain on the server at %[3]s.
 - Never print, copy, commit or upload anything inside .wp-panel-ai. It contains connection credentials, the pinned server identity, connection scripts and connection details, and is excluded by .gitignore.
 - AI development access cannot coexist with a site maintenance window or site migration. The administrator must close AI development access before using either WP Panel workflow; closing access terminates this SSH session.
 - Treat the current server-side ~/WP-PANEL-AI-HANDOFF.md and ~/WP-PANEL-CAPABILITIES.md as authoritative. The downloaded package can become older than the running panel; if it conflicts with either server document, follow the server document. Do not copy capability claims from this local file or rely on remembered menu names.
-`, projectTitle, domain, webRoot, applicationGuidance)
+`, projectTitle, domain, webRoot, aiDevelopmentConnectionCommands, applicationGuidance)
 }
 
 func buildAIDevelopmentProjectReadme(domain, projectName string) string {
@@ -372,12 +430,15 @@ func buildAIDevelopmentProjectReadme(domain, projectName string) string {
 1. Extract this ZIP to a secure local location.
 2. Open the extracted %s folder as the project in your AI development tool.
 3. Copy the first-message prompt shown by WP Panel and send it to the AI.
-4. The AI connects to the website and reads the current server-side handoff documents.
+4. The AI runs the SSH self-check and reads the current server-side handoff documents.
+
+%s
+See .wp-panel-ai/CONNECTION.md for troubleshooting and the verified transfer workflow.
 
 The hidden .wp-panel-ai folder contains the one-time SSH credential, pinned server identity, connection scripts and connection details. It is excluded by .gitignore. Never share or commit it.
 
 Generating a replacement package invalidates the old package and disconnects existing AI sessions. The server-side documents are refreshed by the running WP Panel and are authoritative even when this downloaded package is older.
-`, domain, projectName)
+`, domain, projectName, aiDevelopmentConnectionCommands)
 }
 
 func aiDevelopmentProjectName(domain string) string {
