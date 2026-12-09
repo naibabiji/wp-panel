@@ -55,8 +55,13 @@ func executeEnableSSL(task *Task) TaskResult {
 	if site == nil {
 		return TaskResult{Success: false, Message: "网站不存在"}
 	}
-	if blocked := rejectPausedSiteConfiguration(site.ID); blocked != nil {
+	if blocked := rejectSiteConfiguration(site.ID, true); blocked != nil {
 		return *blocked
+	}
+	if locked, err := SiteMigrationLocked(context.Background(), site.ID, site.Domain); err != nil {
+		return taskFailure("检查网站搬家状态失败", err)
+	} else if locked {
+		return TaskResult{Success: false, Message: "网站正在搬家，不能申请或替换 SSL 证书"}
 	}
 	cfg := config.AppConfig
 	certDir := filepath.Join(cfg.Paths.Certificates, site.Domain)
@@ -188,7 +193,7 @@ func executeRemoveSSL(task *Task) TaskResult {
 	if site == nil {
 		return TaskResult{Success: false, Message: "网站不存在"}
 	}
-	if blocked := rejectPausedSiteConfiguration(site.ID); blocked != nil {
+	if blocked := rejectSiteConfiguration(site.ID, true); blocked != nil {
 		return *blocked
 	}
 	if locked, err := SiteMigrationLocked(context.Background(), site.ID, site.Domain); err != nil {
@@ -647,6 +652,17 @@ func executeRenewSSL(task *Task) TaskResult {
 			failed = append(failed, w.Domain+"(网站正在执行其它维护操作)")
 			continue
 		}
+		currentStatus, statusErr := readSiteConfigurationStatus(w.ID)
+		if statusErr != nil {
+			ReleaseSiteOpLock(w.ID)
+			failed = append(failed, w.Domain+"(检查网站状态失败)")
+			continue
+		}
+		w.Status = currentStatus
+		if !sslAutoRenewalEligible(&w) {
+			ReleaseSiteOpLock(w.ID)
+			continue
+		}
 		locked, lockErr := SiteMigrationLocked(context.Background(), w.ID, w.Domain)
 		if lockErr != nil || locked {
 			ReleaseSiteOpLock(w.ID)
@@ -716,7 +732,7 @@ func executeRenewSSL(task *Task) TaskResult {
 }
 
 func sslAutoRenewalEligible(site *models.Website) bool {
-	return site != nil && site.Status != models.StatusPaused && site.SSLCertSource == "auto"
+	return site != nil && site.Status != models.StatusPaused && site.Status != models.StatusMigrated && site.SSLCertSource == "auto"
 }
 
 func persistSSLRenewalError(siteID int, message string) error {

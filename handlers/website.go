@@ -774,6 +774,11 @@ func (h *WebsiteHandler) EnableSSL(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse("手动模式需要填写证书内容和私钥"))
 		return
 	}
+	if !executor.TryAcquireSiteOpLock(site.ID, "enable_ssl") {
+		c.JSON(http.StatusConflict, models.ErrorResponse("该网站正在执行其它维护操作，请稍后重试"))
+		return
+	}
+	defer executor.ReleaseSiteOpLock(site.ID)
 
 	task := executor.GlobalQueue.Enqueue(executor.TaskEnableSSL, &executor.EnableSSLPayload{
 		Site: site, Mode: req.Mode, Certificate: req.Certificate, PrivateKey: req.PrivateKey,

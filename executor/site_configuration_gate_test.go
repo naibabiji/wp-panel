@@ -84,6 +84,24 @@ func TestRemoveSSLRejectsActiveMigrationBeforeSideEffects(t *testing.T) {
 	}
 }
 
+func TestMigratedSiteRejectsSSLChangesBeforeSideEffects(t *testing.T) {
+	withPausedConfigurationTestDB(t)
+	if _, err := database.GetDB().Exec(`UPDATE websites SET status='migrated' WHERE id=7`); err != nil {
+		t.Fatal(err)
+	}
+	site := &models.Website{ID: 7, Domain: "example.com", Status: models.StatusActive, SSLEnabled: true}
+	for _, mode := range []string{"auto", "manual"} {
+		result := executeEnableSSL(&Task{Payload: &EnableSSLPayload{Site: site, Mode: mode}})
+		if result.Success || !strings.Contains(result.Message, "网站已搬家") {
+			t.Fatalf("%s SSL result=%+v", mode, result)
+		}
+	}
+	result := executeRemoveSSL(&Task{Payload: &RemoveSSLPayload{Site: site}})
+	if result.Success || !strings.Contains(result.Message, "网站已搬家") {
+		t.Fatalf("remove SSL result=%+v", result)
+	}
+}
+
 func TestPausedSiteRejectsOnlyAffectedNginxConfigurationTasks(t *testing.T) {
 	withPausedConfigurationTestDB(t)
 	site := &models.Website{ID: 7, Domain: "example.com", SiteType: "php"}
