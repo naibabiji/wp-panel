@@ -96,6 +96,7 @@ server {
         try_files $uri =404;
     }
 
+` + nginxSecurityTxtLocation + `
     location ~ /\. {
         return 404;
     }
@@ -182,7 +183,7 @@ server {
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 10m;
 
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    ` + nginxHSTSHeader + `
 
     include /www/server/panel/nginx-custom/{{.Domain}}.pre.conf;
 
@@ -230,12 +231,14 @@ server {
 	    fastcgi_no_cache $wp_skip_cache;
 	    fastcgi_cache_lock on;
 	    add_header X-FastCGI-Cache $upstream_cache_status always;
+	    ` + nginxHSTSHeader + `
 	    {{end}}
     }
 
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
         expires 30d;
         add_header Cache-Control "public, immutable";
+        ` + nginxHSTSHeader + `
     }
 
     location ~* \.(env|git|config\.bak|sql|tar|gz|zip|old|swp|save)$ {
@@ -250,6 +253,7 @@ server {
         try_files $uri =404;
     }
 
+` + nginxSecurityTxtLocation + `
     location ~ /\. {
         return 404;
     }

@@ -808,6 +808,20 @@ func getNginxTemplate(useSSL bool, siteType string) string {
 	return nginxHTTPTemplate
 }
 
+// A location with its own add_header directives does not inherit server headers
+// on Debian 13. Repeat this policy only in those HTTPS locations.
+const nginxHSTSHeader = `add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;`
+
+// An anchored fallback lets an existing custom exact location take precedence
+// without a duplicate location error. Keep it before the generic dotfile deny.
+const nginxSecurityTxtLocation = `    location ~ ^/\.well-known/security\.txt$ {
+        types { }
+        default_type text/plain;
+        charset utf-8;
+        try_files $uri =404;
+    }
+`
+
 const nginxHTTPTemplate = `# WP Panel Generated — {{.TemplateVer}}
 # Site: {{.Domain}}
 server {
@@ -943,6 +957,7 @@ server {
         try_files $uri =404;
     }
 
+` + nginxSecurityTxtLocation + `
     location ~ /\. {
         return 404;
     }
@@ -1058,7 +1073,7 @@ server {
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 10m;
 
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    ` + nginxHSTSHeader + `
 
     include /www/server/panel/nginx-custom/{{.Domain}}.pre.conf;
 
@@ -1137,12 +1152,14 @@ server {
 	    # 之后所有访问同一 URL 的人都会收到同一个 Set-Cookie，属于真实的跨用户风险。
 	    fastcgi_ignore_headers Cache-Control Expires;
 	    add_header X-FastCGI-Cache $upstream_cache_status always;
+	    ` + nginxHSTSHeader + `
 	    {{end}}
     }
 
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
         expires 30d;
         add_header Cache-Control "public, immutable";
+        ` + nginxHSTSHeader + `
     }
 
     # uploads 目录 zip 例外，必须在通用阻断规则之前
@@ -1162,6 +1179,7 @@ server {
         try_files $uri =404;
     }
 
+` + nginxSecurityTxtLocation + `
     location ~ /\. {
         return 404;
     }

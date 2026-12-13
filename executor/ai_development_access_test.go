@@ -434,6 +434,7 @@ func TestAIDevelopmentCapabilitiesDescribePanelWorkflowsAndLimits(t *testing.T) 
 		"Generated at: 2026-09-15T01:02:03Z",
 		"test build and cannot be compared",
 		"Nginx Custom Configuration",
+		"/.well-known/security.txt from the effective document root",
 		"Backup Overview",
 		"WordPress inventory and updates",
 		"CDN Real IP",

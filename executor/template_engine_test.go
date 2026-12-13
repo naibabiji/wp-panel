@@ -656,3 +656,69 @@ func TestNginxSecurityProbeMapConfigEnablesFakeBotRulePerCachedProvider(t *testi
 		t.Fatalf("bingbot fake rule must stay disabled when bing ranges are not cached:\n%s", bingMap)
 	}
 }
+
+func TestNginxSiteSecurityHeadersAndSecurityTxt(t *testing.T) {
+	for _, kind := range []string{"wordpress", "php"} {
+		for _, tls := range []bool{false, true} {
+			for _, cache := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/tls=%t/cache=%t", kind, tls, cache), func(t *testing.T) {
+					checkSiteSecurityTemplate(t, kind, tls, cache)
+				})
+			}
+		}
+	}
+}
+
+func checkSiteSecurityTemplate(t *testing.T, kind string, tls, cache bool) {
+	const hsts = `add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;`
+	const securityLocation = `location ~ ^/\.well-known/security\.txt$ {`
+	const hiddenLocation = `location ~ /\. {`
+	server, err := NewTemplateEngine(t.TempDir()).RenderNginxConfig(&NginxSiteData{
+		Domain: "example.org", ServerNames: "example.org", WebRoot: "/srv/site/public",
+		SiteType: kind, UseSSL: tls, FCacheEnabled: cache, FCacheTTL: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tls {
+		redirect, https, ok := strings.Cut(server, "\n}\n\nserver {")
+		if !ok || strings.Contains(redirect, "Strict-Transport-Security") || strings.Contains(redirect, securityLocation) {
+			t.Fatal("HTTP redirect server should not serve security.txt or HSTS directly")
+		}
+		server = https
+	}
+	location := func(start string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(server, start)
+		body, _, closed := strings.Cut(rest, "\n    }")
+		if !ok || !closed || strings.Count(server, start) != 1 {
+			t.Fatalf("expected one complete %s", start)
+		}
+		return body
+	}
+	txt := location(securityLocation)
+	for _, want := range []string{"types { }", "default_type text/plain;", "charset utf-8;", "try_files $uri =404;"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("security.txt location missing %s", want)
+		}
+	}
+	if !strings.Contains(server, "root /srv/site/public;") || !strings.Contains(location(hiddenLocation), "return 404;") ||
+		strings.Index(server, securityLocation) > strings.Index(server, hiddenLocation) {
+		t.Error("security.txt must use the site root and precede the dotfile deny")
+	}
+	php := location(`location ~ \.php$ {`)
+	static := location(`location ~* \.(js|css|`)
+	if strings.Contains(php, "add_header X-FastCGI-Cache") != cache || !strings.Contains(static, `add_header Cache-Control "public, immutable";`) {
+		t.Error("cache header behavior changed")
+	}
+	prefix, _, _ := strings.Cut(server, "location ")
+	check := func(scope, block string, want bool) {
+		if strings.Contains(block, hsts) != want || strings.Count(block, "Strict-Transport-Security") > 1 {
+			t.Errorf("%s: expected explicit HSTS = %t", scope, want)
+		}
+	}
+	check("server", prefix, tls)
+	check("cached PHP", php, tls && cache)
+	check("static", static, tls)
+	check("security.txt", txt, false) // Inherits the server header.
+}
