@@ -53,6 +53,9 @@ jobs:
       - name: Generate SHA256
         run: sha256sum wp-panel > wp-panel.sha256
 
+      - name: Generate and verify Go SBOM
+        run: scripts/go-sbom.sh "$GITHUB_REF_NAME"
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -60,4 +63,5 @@ jobs:
           files: |
             wp-panel
             wp-panel.sha256
+            wp-panel.go.cdx.json
           generate_release_notes: false

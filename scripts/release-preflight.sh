@@ -4,15 +4,6 @@ set -Eeuo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
-# Keep the scanner version explicit. Upgrade it deliberately after reviewing its
-# release notes and the resulting report; do not resolve a floating @latest.
-govulncheck_version="${GOVULNCHECK_VERSION:-v1.8.0}"
-
-if [[ ! "$govulncheck_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf 'FAIL: GOVULNCHECK_VERSION must be an exact semver tag, got %s\n' "$govulncheck_version" >&2
-    exit 2
-fi
-
 command -v go >/dev/null || { echo 'FAIL: go is required' >&2; exit 1; }
 command -v php >/dev/null || { echo 'FAIL: php is required for PHP syntax checks' >&2; exit 1; }
 
@@ -45,7 +36,6 @@ for file in "${php_files[@]}"; do
 done
 printf '%d files OK\n' "${#php_files[@]}"
 
-printf 'Go vulnerability scan (%s):\n' "$govulncheck_version"
-go run "golang.org/x/vuln/cmd/govulncheck@${govulncheck_version}" ./...
+scripts/scan-go.sh
 
 echo 'RELEASE PREFLIGHT PASS'
