@@ -465,7 +465,16 @@ func main() {
 	}
 
 	if *unbanAll {
-		fmt.Println(executor.UnbanAllIPs())
+		// A non-login su may retain a user PATH without Debian's sbin directories.
+		if err := os.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"); err != nil {
+			log.Fatal(err)
+		}
+		msg, err := executor.UnbanAllIPs()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(msg)
 		return
 	}
 

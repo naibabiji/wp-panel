@@ -7,7 +7,7 @@
                 <p class="mt-1 text-sm text-gray-400">{{t .Lang "wp_core_update.description"}}</p>
             </div>
             <span x-show="loading" class="text-sm text-gray-400" x-text="t('wp_core_update.preparing')"></span>
-            <button x-show="!loading && !preview && (error || upToDate)" @click="loadPreview()" :disabled="confirming || isActive()" class="btn-secondary whitespace-nowrap" x-text="t('wp_core_update.recheck')"></button>
+            <button x-show="!loading && !preview && (error || upToDate || (task?.stage === 'core_upgrader_locked' && !task.requires_attention))" @click="loadPreview()" :disabled="confirming || isActive()" class="btn-secondary whitespace-nowrap" x-text="t('wp_core_update.recheck')"></button>
         </div>
 
         <div x-show="error" class="mt-4 rounded border border-red-800 bg-red-950/40 p-3 text-sm text-red-200" x-text="error"></div>
@@ -42,6 +42,7 @@
                 </div>
                 <span class="text-sm" x-text="task ? task.current_version + ' → ' + task.target_version : ''"></span>
             </div>
+            <p x-show="task?.stage === 'core_upgrader_locked' && !task.requires_attention" class="mt-3 text-sm">{{t .Lang "wp_core_update.retry_after_core_lock"}}</p>
             <p x-show="task?.requires_attention" class="mt-3 text-sm font-medium text-red-200">{{t .Lang "wp_core_update.requires_attention"}}</p>
             <p x-show="task?.status === 'success'" class="mt-3 text-sm text-green-200">{{t .Lang "wp_core_update.rescan_after_success"}}</p>
         </div>
@@ -275,6 +276,7 @@ function wpCoreUpdatePanel() {
                 queued: 'wp_core_update.stage_queued', claimed: 'wp_core_update.stage_claimed',
                 backups_ready: 'wp_core_update.stage_backups_ready', unlocking: 'wp_core_update.stage_unlocking',
                 updating_core: 'wp_core_update.stage_updating_core', health_check: 'wp_core_update.stage_health_check',
+                core_upgrader_locked: 'wp_core_update.stage_core_upgrader_locked',
                 restoring_file_lock: 'wp_core_update.stage_restoring_file_lock', rollback: 'wp_core_update.stage_rollback',
                 complete: 'wp_core_update.stage_complete',
             };

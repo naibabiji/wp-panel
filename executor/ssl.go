@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -411,7 +412,13 @@ type webrootProvider struct {
 	webroot string
 }
 
+// RFC 8555 section 8.3 permits only unpadded base64url characters.
+var acmeTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 func (w *webrootProvider) Present(domain, token, keyAuth string) error {
+	if !acmeTokenPattern.MatchString(token) {
+		return fmt.Errorf("ACME HTTP-01 验证文件名无效")
+	}
 	challengePath := filepath.Join(w.webroot, ".well-known", "acme-challenge")
 	if err := os.MkdirAll(challengePath, 0755); err != nil {
 		return err
@@ -420,6 +427,9 @@ func (w *webrootProvider) Present(domain, token, keyAuth string) error {
 }
 
 func (w *webrootProvider) CleanUp(domain, token, keyAuth string) error {
+	if !acmeTokenPattern.MatchString(token) {
+		return fmt.Errorf("ACME HTTP-01 验证文件名无效")
+	}
 	challengeFile := filepath.Join(w.webroot, ".well-known", "acme-challenge", token)
 	os.Remove(challengeFile)
 	return nil

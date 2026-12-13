@@ -34,6 +34,10 @@ $upgrader=new Core_Upgrader(new Automatic_Upgrader_Skin());$result=$upgrader->up
 
 const wpCoreUpdateRuntimeRoot = "/var/wp-panel/update-runtime"
 
+const wpCoreUpgraderLockedCode = "core_upgrader_locked"
+
+var errWPCoreUpgraderLocked = errors.New("WordPress core upgrader lock is held")
+
 type wpCorePHPRunnerOptions struct {
 	wwwRoot, runtimeRoot, phpPath, runuserPath, phpDir, runuserDir string
 	requireRoot                                                    bool
@@ -273,9 +277,17 @@ func (r *wpCorePHPRunner) execute(ctx context.Context, input wpCoreRunnerInput, 
 		return errors.New("core PHP runner protocol exceeded")
 	}
 	var env wpCoreRunnerEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil || env.Token != token || !env.OK || env.Version != target || env.ErrorCode != "" || waitErr != nil {
-		if env.Token == token && regexp.MustCompile(`^[a-z0-9_]{1,96}$`).MatchString(env.ErrorCode) {
+	if err := json.Unmarshal(raw, &env); err != nil || env.Token != token {
+		return errors.New("core PHP runner failed")
+	}
+	if !env.OK || env.Version != target || env.ErrorCode != "" || waitErr != nil {
+		if regexp.MustCompile(`^[a-z0-9_]{1,96}$`).MatchString(env.ErrorCode) {
 			log.Printf("WordPress 核心 Runner 失败: %s", env.ErrorCode)
+		}
+		var exitErr *exec.ExitError
+		if action == "update" && !env.OK && env.Version == "" && env.ErrorCode == wpCoreUpgraderLockedCode &&
+			errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 1 {
+			return errWPCoreUpgraderLocked
 		}
 		return errors.New("core PHP runner failed")
 	}

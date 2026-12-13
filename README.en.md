@@ -167,8 +167,8 @@ A normal login requires the server's unique private path, the browser prompt, an
 
 White-hat researchers are welcome to test this project. If you find a security issue, please report it in one of these ways:
 
-- **Public report**: open a [GitHub Issue](https://github.com/naibabiji/wp-panel/issues) and prefix the title with `[Security]`
-- **Private report**: submit a Private Vulnerability Report through the GitHub Security tab
+- **Publicly disclosed issues**: open a [GitHub Issue](https://github.com/naibabiji/wp-panel/issues) and prefix the title with `[Security]`
+- **Private report**: follow the [security reporting policy](SECURITY.md) for undisclosed vulnerabilities.
 - Valid reports will be acknowledged in the Release Notes after the issue is fixed
 
 ## System Requirements

@@ -1716,33 +1716,77 @@ ExecStart=/usr/local/bin/wp-panel --refresh-whitelist --config=/www/server/panel
 	executeCommand("systemctl", "start", "wppanel-whitelist.timer")
 }
 
-func UnbanAllIPs() string {
+func UnbanAllIPs() (string, error) {
 	db := database.GetDB()
-
-	unbanned, _ := db.Exec("UPDATE firewall_bans SET unbanned_at = datetime('now') WHERE unbanned_at IS NULL")
-	unbanCount := int64(0)
-	if unbanned != nil {
-		unbanCount, _ = unbanned.RowsAffected()
+	// A sync or a new ban may insert receipts while the CLI talks to other services.
+	var lastID int64
+	snapshotErr := db.QueryRow("SELECT COALESCE(MAX(id),0) FROM firewall_bans").Scan(&lastID)
+	var failures []error
+	if snapshotErr != nil {
+		failures = append(failures, fmt.Errorf("读取数据库回执失败: %w", snapshotErr))
 	}
-
 	for _, family := range []string{"ip", "ip6"} {
 		out, err := persistNftExec("flush", "set", family, "wppanel_persist", "banned_ips")
-		if err != nil && !nftErrorContains(out, err, "no such file") {
-			log.Printf("清空 %s 持久封禁集合失败: %v", family, err)
+		// Only nft's own diagnostic can indicate an already absent set.
+		if err != nil && !strings.Contains(strings.ToLower(out), "no such file or directory") {
+			failures = append(failures, fmt.Errorf("nftables %s 清空失败: %w %s", family, err, out))
 		}
 	}
-	_ = unbanAllReplaceNginxBannedIPs(map[string]bool{})
+	if err := unbanAllReplaceNginxBannedIPs(map[string]bool{}); err != nil {
+		failures = append(failures, fmt.Errorf("Nginx 黑名单清空失败: %w", err))
+	}
+	if err := unbanPanelJails(); err != nil {
+		failures = append(failures, err)
+	}
+	if err := errors.Join(failures...); err != nil {
+		return "", fmt.Errorf("解封未全部完成，部分规则可能已清除，未批量更新数据库回执。请检查后重试: %w", err)
+	}
+	result, err := db.Exec("UPDATE firewall_bans SET unbanned_at = datetime('now') WHERE unbanned_at IS NULL AND id <= ?", lastID)
+	if err != nil {
+		return "", fmt.Errorf("执行层已清理，更新数据库回执失败: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("执行层已清理，无法确认数据库回执数量: %w", err)
+	}
+	return fmt.Sprintf("面板封禁清理完成，已更新 %d 条数据库回执", count), nil
+}
 
-	for _, jail := range []string{"wppanel", "wppanel-404", "wppanel-login", "wppanel-sshd", "wppanel-sqli"} {
+func unbanPanelJails() error {
+	// Disabled jails are absent from the live list. Never touch third-party jails.
+	status, err := executeCommand("fail2ban-client", "status")
+	if err != nil {
+		return fmt.Errorf("Fail2ban 状态读取失败: %w", err)
+	}
+	_, list, ok := strings.Cut(status, "Jail list:")
+	if !ok {
+		return errors.New("无法识别 Fail2ban jail 列表")
+	}
+	var failures []error
+	for _, name := range strings.Split(list, ",") {
+		jail := normalizeFail2banJail(name)
+		if jail == "" {
+			continue
+		}
 		out, err := executeCommand("fail2ban-client", "status", jail)
-		if err == nil && out != "" {
-			for _, ip := range parseBannedIPs(out) {
-				executeCommand("fail2ban-client", "set", jail, "unbanip", ip)
+		if err != nil || !strings.Contains(out, "Banned IP list:") {
+			failures = append(failures, fmt.Errorf("Fail2ban %s 封禁列表读取失败", jail))
+			continue
+		}
+		ips := parseBannedIPs(out)
+		for _, ip := range ips {
+			if _, err := executeCommand("fail2ban-client", "set", jail, "unbanip", ip); err != nil {
+				failures = append(failures, fmt.Errorf("Fail2ban %s 解封 %s 失败: %w", jail, ip, err))
+			}
+		}
+		if len(ips) > 0 {
+			out, err = executeCommand("fail2ban-client", "status", jail)
+			if err != nil || !strings.Contains(out, "Banned IP list:") || len(parseBannedIPs(out)) != 0 {
+				failures = append(failures, fmt.Errorf("Fail2ban %s 未确认清空", jail))
 			}
 		}
 	}
-
-	return fmt.Sprintf("已清空所有封禁规则，共解封 %d 条记录", unbanCount)
+	return errors.Join(failures...)
 }
 
 func CleanExpiredBans() {

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -132,7 +133,26 @@ func TestWPCorePHPRunnerUsesSiteUserAndCleansRuntimePackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	phpPath := filepath.Join(binDir, "php8.3")
-	phpScript := "#!/bin/bash\ntarget=${@: -2:1}\nexpected=${@: -1}\nif [[ -n \"$expected\" ]]; then package=${@: -3:1}; test -r \"$package\" || exit 9; fi\nprintf '{\"token\":\"%s\",\"ok\":true,\"version\":\"%s\",\"error_code\":\"\"}' \"$WP_PANEL_RUNNER_TOKEN\" \"$target\" >&3\n"
+	phpScript := `#!/bin/bash
+action=${@: -5:1}
+target=${@: -2:1}
+expected=${@: -1}
+if [[ -n "$expected" ]]; then
+    package=${@: -3:1}
+    test -r "$package" || exit 9
+fi
+scenario=${0%/*}/lock-scenario
+if [[ -f "$scenario" ]]; then
+    read -r fail_action use_token exit_code < "$scenario"
+    if [[ $action == "$fail_action" ]]; then
+        token=$WP_PANEL_RUNNER_TOKEN
+        if [[ $use_token == wrong ]]; then token=wrong; fi
+        printf '{"token":"%s","ok":false,"version":"","error_code":"core_upgrader_locked"}' "$token" >&3
+        exit "$exit_code"
+    fi
+fi
+printf '{"token":"%s","ok":true,"version":"%s","error_code":""}' "$WP_PANEL_RUNNER_TOKEN" "$target" >&3
+`
 	if err := os.WriteFile(phpPath, []byte(phpScript), 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -167,5 +187,24 @@ func TestWPCorePHPRunnerUsesSiteUserAndCleansRuntimePackage(t *testing.T) {
 	}
 	if err := runner.CheckLoad(context.Background(), execution, "7.0.2"); err != nil {
 		t.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		input  string
+		locked bool
+	}{
+		{"update correct 1\n", true},
+		{"update wrong 1\n", false},
+		{"update correct 0\n", false},
+		{"upgrade_db correct 1\n", false},
+	} {
+		t.Run(strings.TrimSpace(scenario.input), func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(binDir, "lock-scenario"), []byte(scenario.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := runner.Update(context.Background(), execution)
+			if err == nil || errors.Is(err, errWPCoreUpgraderLocked) != scenario.locked {
+				t.Fatalf("runner error=%v want lock conflict=%v", err, scenario.locked)
+			}
+		})
 	}
 }

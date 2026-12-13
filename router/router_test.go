@@ -1256,6 +1256,8 @@ global.window = {};
     panel.task = { status: 'interrupted_unknown', stage: 'health_check' };
     assert(panel.taskStatusText() === 'wp_core_update.status_interrupted_unknown', 'interrupted status mapping');
     assert(panel.stageText() === 'wp_core_update.stage_health_check', 'health-check stage mapping');
+    panel.task = { status: 'failed', stage: 'core_upgrader_locked' };
+    assert(panel.stageText() === 'wp_core_update.stage_core_upgrader_locked', 'core updater lock stage mapping');
 
     panel.task = null;
     global.api = async () => ({ data: {

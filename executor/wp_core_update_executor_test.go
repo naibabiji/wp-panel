@@ -80,6 +80,43 @@ func TestWPCoreUpdateExecutorUpdateFailureRollsBack(t *testing.T) {
 	}
 }
 
+func TestWPCoreUpdateExecutorUpgraderLockDoesNotRollBack(t *testing.T) {
+	for _, restoreFails := range []bool{false, true} {
+		name := "file protection restored"
+		if restoreFails {
+			name = "file protection requires attention"
+		}
+		t.Run(name, func(t *testing.T) {
+			executor, store, task, ops := newWPCoreUpdateExecutorTest(t)
+			ops.fail["update"] = errWPCoreUpgraderLocked
+			if restoreFails {
+				ops.fail["restore_lock"] = errors.New("could not restore file protection")
+			}
+			ctx := context.Background()
+			if err := executor.Execute(ctx, task.ID, "worker-a"); err == nil {
+				t.Fatal("expected failed update attempt")
+			}
+			want := []string{"prepare", "unlock", "update", "restore_lock"}
+			if !reflect.DeepEqual(ops.calls, want) {
+				t.Fatalf("calls=%v want=%v", ops.calls, want)
+			}
+			finished, err := store.getTask(ctx, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if finished.Status != wpUpdateFailed || finished.Stage != wpCoreUpgraderLockedCode ||
+				finished.FailureStage != wpCoreUpgraderLockedCode || finished.RollbackStatus != "not_required" ||
+				finished.RequiresAttention != restoreFails || finished.LeaseOwner != "" {
+				t.Fatalf("task=%+v", finished)
+			}
+			var result string
+			if err := store.db.QueryRowContext(ctx, `SELECT result FROM wp_update_task_events WHERE task_id=? ORDER BY id DESC LIMIT 1`, task.ID).Scan(&result); err != nil || result != "failed" {
+				t.Fatalf("terminal event result=%q err=%v", result, err)
+			}
+		})
+	}
+}
+
 func TestWPCoreUpdateExecutorHealthFailureRollsBack(t *testing.T) {
 	exec, store, task, ops := newWPCoreUpdateExecutorTest(t)
 	ops.fail["target_health"] = errors.New("injected")

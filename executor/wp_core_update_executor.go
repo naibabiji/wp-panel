@@ -70,6 +70,9 @@ func (e *wpCoreUpdateExecutor) Execute(ctx context.Context, taskID, owner string
 		return err
 	}
 	if err := e.ops.ApplyCoreUpdate(ctx, execution); err != nil {
+		if errors.Is(err, errWPCoreUpgraderLocked) {
+			return e.failBeforeCoreWrite(ctx, execution, owner, wpCoreUpgraderLockedCode)
+		}
 		return e.rollback(ctx, execution, owner, "core_update")
 	}
 	if err := e.stage(ctx, taskID, owner, "updating_core", "health_check"); err != nil {

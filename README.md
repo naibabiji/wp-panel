@@ -167,8 +167,8 @@ WP Panel 支持在两台相同版本的面板之间搬迁 WordPress 或通用 PH
 
 欢迎白帽和安全研究人员对本项目进行安全测试。如果你发现安全漏洞，请通过以下方式反馈：
 
-- **公开反馈**：提交 [GitHub Issue](https://github.com/naibabiji/wp-panel/issues)，在标题标注 `[安全]`
-- **私下反馈**：通过 GitHub Security 标签页提交 Private Vulnerability Report
+- **已公开问题**：提交 [GitHub Issue](https://github.com/naibabiji/wp-panel/issues)，在标题标注 `[安全]`
+- **私下反馈**：请按[安全报告指南](SECURITY.md)提交尚未公开的漏洞。
 - 有效漏洞会在修复后于 Release Notes 中向报告者致谢
 
 ## 系统要求

@@ -1791,3 +1791,86 @@ func openTestDB(t *testing.T) {
 		t.Fatalf("run migrations: %v", err)
 	}
 }
+
+func TestUnbanAllResults(t *testing.T) {
+	for _, failure := range []string{"", "missing-set", "ip", "ip6", "Nginx", "status", "jail", "unban", "remaining", "database"} {
+		t.Run("case-"+failure, func(t *testing.T) {
+			openTestDB(t)
+			db := database.GetDB()
+			insert := func(ip string) {
+				if _, err := db.Exec("INSERT INTO firewall_bans (ip_address) VALUES (?)", ip); err != nil {
+					t.Fatal(err)
+				}
+			}
+			insert("192.0.2.1")
+			if failure == "database" {
+				if _, err := db.Exec("CREATE TRIGGER reject_update BEFORE UPDATE ON firewall_bans BEGIN SELECT RAISE(ABORT,'test'); END"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			nft, shell, nginx := persistNftExec, shellExec, unbanAllReplaceNginxBannedIPs
+			t.Cleanup(func() { persistNftExec, shellExec, unbanAllReplaceNginxBannedIPs = nft, shell, nginx })
+			injected := errors.New("test failure")
+			persistNftExec = func(args ...string) (string, error) {
+				if failure == args[2] {
+					return "", injected
+				}
+				if failure == "missing-set" {
+					return "Error: No such file or directory", injected
+				}
+				return "", nil
+			}
+			unbanAllReplaceNginxBannedIPs = func(map[string]bool) error {
+				insert("192.0.2.2")
+				if failure == "Nginx" {
+					return injected
+				}
+				return nil
+			}
+			removed := false
+			shellExec = func(binary string, args ...string) (string, error) {
+				if binary != "fail2ban-client" {
+					t.Fatal(binary)
+				}
+				switch strings.Join(args, " ") {
+				case "status":
+					if failure == "status" {
+						return "", injected
+					}
+					return "Jail list: sshd, wppanel-login", nil
+				case "status wppanel-login":
+					if failure == "jail" {
+						return "bad response", nil
+					}
+					if removed && failure != "remaining" {
+						return "Banned IP list:", nil
+					}
+					return "Banned IP list: 192.0.2.1", nil
+				case "set wppanel-login unbanip 192.0.2.1":
+					if failure == "unban" {
+						return "", injected
+					}
+					removed = true
+					return "1", nil
+				default:
+					t.Fatalf("unexpected command %v", args)
+					return "", injected
+				}
+			}
+			msg, err := UnbanAllIPs()
+			success := failure == "" || failure == "missing-set"
+			if (err == nil) != success || (msg != "") != success {
+				t.Fatalf("msg=%q err=%v", msg, err)
+			}
+			if !removed && failure != "status" && failure != "jail" && failure != "unban" {
+				t.Fatal("skipped valid jail")
+			}
+			for i, ip := range []string{"192.0.2.1", "192.0.2.2"} {
+				var closed bool
+				if err := db.QueryRow("SELECT unbanned_at IS NOT NULL FROM firewall_bans WHERE ip_address=?", ip).Scan(&closed); err != nil || closed != (success && i == 0) {
+					t.Fatalf("%s closed=%v err=%v", ip, closed, err)
+				}
+			}
+		})
+	}
+}
