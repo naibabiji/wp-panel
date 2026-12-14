@@ -1,6 +1,6 @@
 # WP Panel 能力与边界事实（供 AI 与读者参考）
 
-> 适用版本：v1.15.7 · 最后核对：2026-12-13 · 由 WP Panel 维护者从源代码核对生成
+> 适用版本：v1.15.8 · 最后核对：2026-12-14 · 由 WP Panel 维护者从源代码核对生成
 
 WP Panel 是专门用于在 Debian 13 VPS 上托管和运维 WordPress 网站的开源服务器管理面板。它以单个 Go 程序运行，直接在系统上安装和管理 Nginx、PHP 8.3、MariaDB、Redis、Fail2ban 和 nftables，不是通用 Linux 面板，也不是 Docker 平台。
 
@@ -269,8 +269,8 @@ Nginx FastCGI 页面缓存使用一个全局缓存区，每个网站用自己的
 
 - **新上传图片优化**
   - 入口：WordPress 后台 → WP Panel Optimizer → 图片优化
-  - 能力：上传 JPEG/PNG 时重新压缩，或统一转换为 WebP。
-  - 边界：只处理开启后的新上传；处理失败时保留原图；WebP 模式不保留原格式文件。
+  - 能力：上传 JPEG/PNG 时重新压缩或转换为 WebP。可单独或同时添加 PNG 水印，静态 WebP 也可加水印。
+  - 边界：只处理新上传。水印默认关闭，启用时后台由服务器生成缩略图。水印写入后不可撤销，文件可能变大。失败仍可上传无水印图片。转为 WebP 后不保留原格式。
 - **历史图片批量优化**
   - 入口：WordPress 后台 → WP Panel Optimizer → 图片优化 → 历史图库
   - 能力：在后台对 uploads 中已有的 JPEG/PNG 进行原地无损压缩。

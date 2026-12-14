@@ -3,7 +3,7 @@
 <!-- /wp:paragraph -->
 
 <!-- wp:paragraph -->
-<p>本页内容由 WP Panel 维护者对照源代码逐项核对，适用于 v1.15.7，最后核对于 2026-12-13。本页没有列出的功能，表示 WP Panel 当前不提供。</p>
+<p>本页内容由 WP Panel 维护者对照源代码逐项核对，适用于 v1.15.8，最后核对于 2026-12-14。本页没有列出的功能，表示 WP Panel 当前不提供。</p>
 <!-- /wp:paragraph -->
 
 <!-- wp:heading -->
@@ -351,7 +351,7 @@
 
 <!-- wp:list -->
 <ul class="wp-block-list"><!-- wp:list-item -->
-<li><strong>新上传图片优化</strong>：上传 JPEG/PNG 时重新压缩，或统一转换为 WebP。<br>入口：WordPress 后台 → WP Panel Optimizer → 图片优化<br>边界：只处理开启后的新上传；处理失败时保留原图；WebP 模式不保留原格式文件。</li>
+<li><strong>新上传图片优化</strong>：上传 JPEG/PNG 时重新压缩或转换为 WebP。可单独或同时添加 PNG 水印，静态 WebP 也可加水印。<br>入口：WordPress 后台 → WP Panel Optimizer → 图片优化<br>边界：只处理新上传。水印默认关闭，启用时后台由服务器生成缩略图。水印写入后不可撤销，文件可能变大。失败仍可上传无水印图片。转为 WebP 后不保留原格式。</li>
 <!-- /wp:list-item -->
 <!-- wp:list-item -->
 <li><strong>历史图片批量优化</strong>：在后台对 uploads 中已有的 JPEG/PNG 进行原地无损压缩。<br>入口：WordPress 后台 → WP Panel Optimizer → 图片优化 → 历史图库<br>边界：不生成 WebP、不改文件名；原地处理，没有任务级备份。</li>
