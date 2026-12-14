@@ -3,7 +3,7 @@
 <!-- /wp:paragraph -->
 
 <!-- wp:paragraph -->
-<p>本页内容由 WP Panel 维护者对照源代码逐项核对，适用于 v1.15.8，最后核对于 2026-12-14。本页没有列出的功能，表示 WP Panel 当前不提供。</p>
+<p>本页内容由 WP Panel 维护者对照源代码逐项核对，适用于 v1.15.9，最后核对于 2026-12-14。本页没有列出的功能，表示 WP Panel 当前不提供。</p>
 <!-- /wp:paragraph -->
 
 <!-- wp:heading -->
@@ -323,7 +323,7 @@
 <li><strong>WP 总览</strong>：一个页面汇总所有网站的 WordPress 版本、待更新数量、SSL 和检测状态，可一键检测全部网站，不必逐个登录后台。<br>入口：侧边栏 → WP 总览<br>边界：“健康”只表示汇总项目没有发现问题，不代表网站一定可访问、安全或已备份。</li>
 <!-- /wp:list-item -->
 <!-- wp:list-item -->
-<li><strong>WordPress 核心更新</strong>：逐站预览并确认后更新 WordPress 核心。使用官方校验和验证安装包，更新前备份数据库和核心文件，更新后检查网站，开始写入后的失败会触发自动回滚。<br>入口：网站详情 → WordPress 核心更新<br>边界：WordPress 核心升级锁仍有效时需稍后重试。不支持 Multisite、无人值守自动更新或跨站批量更新。</li>
+<li><strong>WordPress 核心更新</strong>：逐站预览并确认后更新 WordPress 核心。使用官方校验和验证安装包，更新前备份数据库和核心文件，更新后检查网站，开始写入后的失败会触发自动回滚。同站后续核心更新成功会解除此前核心更新失败的待处理标记，保留失败记录。<br>入口：网站详情 → WordPress 核心更新<br>边界：WordPress 核心升级锁仍有效时需稍后重试。不支持 Multisite、无人值守自动更新或跨站批量更新。</li>
 <!-- /wp:list-item -->
 <!-- wp:list-item -->
 <li><strong>插件更新</strong>：逐个预览并更新插件，更新前备份，失败默认自动回滚。<br>入口：网站详情 → WordPress 组件 → 插件更新<br>边界：商业插件只有在 WordPress 返回普通下载地址时才能更新；更新校验不是代码安全审查。</li>

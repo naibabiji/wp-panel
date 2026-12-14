@@ -429,6 +429,9 @@ func main() {
 		}
 	}
 	if mainServiceMode {
+		if err := executor.ReconcileCoreUpdateFailures(context.Background(), database.GetDB()); err != nil {
+			log.Printf("核对历史 WordPress 核心升级失败记录时出错，保留原有待处理标记: %v", err)
+		}
 		executor.AutoDeployPluginUpdates(PluginFS)
 		// 异步补装不应排在维护窗口启动恢复之前。
 		executor.GoSafe(executor.EnsurePHPExifExtension)

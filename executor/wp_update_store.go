@@ -627,29 +627,39 @@ func (s *wpUpdateStore) recoverRunningComponent(ctx context.Context, code string
 				WHERE status='running' AND component_type='core' RETURNING id`
 		}
 	}
-	rows, err := tx.QueryContext(ctx, query, queryArgs...)
+	n, err := updateTasksWithEvent(ctx, tx, "interrupted", "interrupted", code, stamp, query, queryArgs...)
 	if err != nil {
 		return 0, err
 	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// Each changed task gets an event in the same transaction. Close RETURNING
+// rows before issuing another statement on the SQLite connection.
+func updateTasksWithEvent(ctx context.Context, tx *sql.Tx, stage, result, code, stamp, query string, args ...any) (int64, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
 			return 0, err
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	for _, id := range ids {
-		if err := insertWPUpdateEvent(ctx, tx, id, "interrupted", "interrupted", code, stamp); err != nil {
+		if err := insertWPUpdateEvent(ctx, tx, id, stage, result, code, stamp); err != nil {
 			return 0, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
 	}
 	return int64(len(ids)), nil
 }
@@ -1160,7 +1170,48 @@ func (s *wpUpdateStore) finishOwned(ctx context.Context, id, owner, status, stag
 	if err := insertWPUpdateEvent(ctx, tx, id, stage, resultType, code, stamp); err != nil {
 		return err
 	}
+	if status == wpUpdateSuccess {
+		if err := resolvePriorCoreFailures(ctx, tx, id, stamp); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// ReconcileCoreUpdateFailures covers upgrades completed by older panel versions.
+// Run before the startup companion scan. Repeated starts leave resolved rows alone.
+func ReconcileCoreUpdateFailures(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := resolvePriorCoreFailures(ctx, tx, "", wpUpdateDBTime(time.Now())); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Only a later verified core update can release an earlier failure. Keep the
+// original outcome, rollback evidence and manual decisions intact.
+func resolvePriorCoreFailures(ctx context.Context, tx *sql.Tx, successID, stamp string) error {
+	query := `UPDATE wp_update_tasks AS failed SET requires_attention=0, updated_at=?
+		FROM (SELECT site_id, MAX(started_at) AS last_start FROM wp_update_tasks
+			WHERE task_kind='update' AND component_type='core' AND status='success'
+			AND rollback_status='not_required' AND finished_at>=started_at`
+	args := []any{stamp}
+	if successID != "" {
+		query += " AND id=?"
+		args = append(args, successID)
+	}
+	query += ` GROUP BY site_id) AS ok
+		WHERE failed.site_id=ok.site_id AND failed.finished_at<ok.last_start
+		AND failed.task_kind='update' AND failed.component_type='core' AND failed.status='failed'
+		AND failed.requires_attention=1 AND failed.manual_disposition=''
+		AND failed.lease_owner='' AND failed.lease_expires_at IS NULL
+		RETURNING id`
+	_, err := updateTasksWithEvent(ctx, tx, "later_core_update_succeeded", "info", "", stamp, query, args...)
+	return err
 }
 
 func (s *wpUpdateStore) disposeInterrupted(ctx context.Context, id, disposition string, now time.Time) error {

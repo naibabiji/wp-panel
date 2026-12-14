@@ -632,3 +632,112 @@ func seedComponentUpdateCandidate(t *testing.T, store *wpUpdateStore, siteID int
 		t.Fatal(err)
 	}
 }
+
+func TestCoreSuccessReleasesCompanionAfterFailedRollbacks(t *testing.T) {
+	store, siteID := newWPUpdateStoreTest(t)
+	ctx := context.Background()
+	manager := &MaintenanceManager{db: store.db}
+	now := time.Now().UTC()
+	claim := func() string {
+		now = now.Add(time.Minute)
+		task := createAndSealUpdateTask(t, store, siteID, now)
+		if _, err := store.claimCoreUpdate(ctx, task.ID, "worker", "7.0.1", now.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	var failures []string
+	for i := 0; i < 2; i++ {
+		id := claim()
+		failures = append(failures, id)
+		if err := store.beginAutomaticRollback(ctx, id, "worker", "core_update", now.Add(3*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.finishAutomaticRollback(ctx, id, "worker", false, now.Add(4*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.companionDeployConflicts(siteID); err != ErrWPUpdateNeedsAttention {
+			t.Fatalf("conflict = %v", err)
+		}
+	}
+	if _, err := store.db.Exec(`INSERT INTO wp_update_task_backups(task_id,kind,file_path,sha256)
+		VALUES (?,'database','backup.sql','test')`, failures[0]); err != nil {
+		t.Fatal(err)
+	}
+	id := claim()
+	if err := store.markSuccess(ctx, id, "worker", now.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.companionDeployConflicts(siteID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.conflicts(siteID); err != nil {
+		t.Fatal(err)
+	}
+	var backups int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM wp_update_task_backups
+		WHERE task_id=? AND protected=1 AND deleted_at IS NULL`, failures[0]).Scan(&backups); err != nil || backups != 1 {
+		t.Fatalf("protected backups=%d err=%v", backups, err)
+	}
+	for _, id := range failures {
+		task, err := store.getTask(ctx, id)
+		if err != nil || task.RequiresAttention || task.Status != "failed" || task.RollbackStatus != "failed" || task.FailureStage != "core_update" || task.ManualDisposition != "" {
+			t.Fatalf("task=%+v err=%v", task, err)
+		}
+	}
+}
+
+func TestCoreRecoveryHistoryScope(t *testing.T) {
+	store, siteID := newWPUpdateStoreTest(t)
+	ctx := context.Background()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO websites(name,domain,status,system_user,web_root,log_dir,db_name,db_user,php_pool_path,nginx_conf_path,site_type)
+		VALUES ('second.example','second.example','active','second','/tmp/second','/tmp/log','db2','dbuser2','/tmp/php','/tmp/nginx','wordpress')`)
+	for _, id := range []string{"old", "other", "interrupted", "plugin", "theme", "handled", "leased", "later", "rollback"} {
+		exec(`INSERT INTO wp_update_tasks(id,site_id,component_type,status,requires_attention,current_version,target_version,package_source,download_url,requested_at,finished_at)
+			VALUES(?,?,'core','failed',1,'7.1','7.2','wordpress.org','','2026-12-01','2026-12-02')`, id, siteID)
+	}
+	exec(`UPDATE wp_update_tasks SET site_id=(SELECT id FROM websites WHERE domain='second.example') WHERE id='other'`)
+	exec(`UPDATE wp_update_tasks SET status='interrupted_unknown' WHERE id='interrupted'`)
+	exec(`UPDATE wp_update_tasks SET component_type=id WHERE id IN ('plugin','theme')`)
+	exec(`UPDATE wp_update_tasks SET manual_disposition='escalated' WHERE id='handled'`)
+	exec(`UPDATE wp_update_tasks SET lease_owner='worker' WHERE id='leased'`)
+	exec(`UPDATE wp_update_tasks SET finished_at='2026-12-05' WHERE id='later'`)
+	exec(`UPDATE wp_update_tasks SET task_kind='rollback',parent_task_id='old' WHERE id='rollback'`)
+	exec(`INSERT INTO wp_update_tasks(id,site_id,component_type,status,lease_owner,current_version,target_version,package_source,download_url,requested_at,started_at)
+		VALUES('retry',?,'plugin','running','worker','7.1','7.3','wordpress.org','','2026-12-03','2026-12-03')`, siteID)
+	if err := store.markSuccess(ctx, "retry", "worker", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		var count int
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM wp_update_tasks WHERE requires_attention=1`).Scan(&count); err != nil || count != want {
+			t.Fatalf("pending=%d want %d err=%v", count, want, err)
+		}
+	}
+	check(9)
+	exec(`UPDATE wp_update_tasks SET component_type='core' WHERE id='retry'`)
+	exec(`CREATE TRIGGER reject_resolution BEFORE INSERT ON wp_update_task_events
+		WHEN NEW.stage='later_core_update_succeeded' BEGIN SELECT RAISE(ABORT,'test'); END`)
+	if err := ReconcileCoreUpdateFailures(ctx, store.db); err == nil {
+		t.Fatal("expected audit failure to abort recovery")
+	}
+	check(9)
+	exec(`DROP TRIGGER reject_resolution`)
+	for i := 0; i < 2; i++ {
+		if err := ReconcileCoreUpdateFailures(ctx, store.db); err != nil {
+			t.Fatal(err)
+		}
+		check(8)
+	}
+	var events int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM wp_update_task_events WHERE task_id='old' AND stage='later_core_update_succeeded'`).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("events=%d err=%v", events, err)
+	}
+}

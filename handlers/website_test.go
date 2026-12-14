@@ -385,3 +385,21 @@ func TestDeleteWebsiteRejectsActiveMigrationWithActionableMessage(t *testing.T) 
 		t.Fatalf("body=%s, want actionable migration delete message", rec.Body.String())
 	}
 }
+
+func TestCompanionUpdateError(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		hint   string
+	}{
+		{executor.ErrWPUpdateNeedsAttention, 409, "更新日志"},
+		{executor.ErrMaintenanceBusy, 409, "文件锁"},
+		{executor.ErrMaintenanceUnknown, 409, "维护状态"},
+		{errors.New("/private/path"), 500, "操作日志"},
+	} {
+		status, message := companionUpdateError(tc.err)
+		if status != tc.status || !strings.Contains(message, tc.hint) || strings.Contains(message, "/private/path") {
+			t.Errorf("status=%d message=%s", status, message)
+		}
+	}
+}

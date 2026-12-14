@@ -19,6 +19,7 @@ import (
 var (
 	ErrMaintenanceValidation       = errors.New("maintenance validation failed")
 	ErrMaintenanceFrozen           = errors.New("maintenance verification frozen")
+	ErrWPUpdateNeedsAttention      = fmt.Errorf("%w: unresolved WordPress update", ErrMaintenanceBusy)
 	ErrMaintenanceBusy             = errors.New("maintenance operation unavailable")
 	ErrMaintenanceUnknown          = errors.New("maintenance state unknown")
 	ErrMaintenancePasswordRequired = errors.New("maintenance password required")
@@ -337,9 +338,19 @@ func (m *MaintenanceManager) conflicts(id int) error {
 // companionDeployConflicts excludes AI development access by design. The
 // companion directory is panel-owned and is replaced from the embedded copy.
 func (m *MaintenanceManager) companionDeployConflicts(id int) error {
-	var n int
+	var n, pending int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE status IN ('preparing','queued','running')),
+		COUNT(*) FILTER (WHERE requires_attention=1 AND manual_disposition='')
+		FROM wp_update_tasks WHERE site_id=?`, id).Scan(&n, &pending); err != nil {
+		return ErrMaintenanceUnknown
+	}
+	if pending != 0 {
+		return ErrWPUpdateNeedsAttention
+	}
+	if n != 0 {
+		return ErrMaintenanceBusy
+	}
 	queries := []string{
-		`SELECT COUNT(*) FROM wp_update_tasks WHERE site_id=? AND (status IN ('preparing','queued','running') OR (requires_attention=1 AND manual_disposition=''))`,
 		`SELECT COUNT(*) FROM site_migration_locks WHERE site_id=? AND status='active'`,
 		`SELECT COUNT(*) FROM site_image_optimization_jobs WHERE site_id=? AND status IN ('queued','running')`,
 	}

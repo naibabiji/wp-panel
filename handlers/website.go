@@ -2213,7 +2213,7 @@ func (h *WebsiteHandler) InstallPlugin(c *gin.Context) {
 	if managedUpgrade {
 		changed, version, err := executor.UpdateExistingSiteCompanionPluginOwned(id)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, models.ErrorResponse("部署插件文件失败: "+err.Error()))
+			writeCompanionUpdateError(c, domain, err)
 			return
 		}
 		if !changed {
@@ -3130,12 +3130,7 @@ func (h *CacheHelperHandler) UpdateCompanionPlugin(c *gin.Context) {
 
 	changed, version, err := executor.UpdateExistingSiteCompanionPluginOwned(site.ID)
 	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, executor.ErrMaintenanceBusy) || errors.Is(err, executor.ErrMaintenanceUnknown) {
-			status = http.StatusConflict
-		}
-		recordHandlerOperationLog("companion_plugin_update", site.Domain, "failed", err.Error())
-		c.JSON(status, models.ErrorResponse("配套插件更新失败，请稍后重试"))
+		writeCompanionUpdateError(c, site.Domain, err)
 		return
 	}
 	if !changed {
@@ -3147,6 +3142,25 @@ func (h *CacheHelperHandler) UpdateCompanionPlugin(c *gin.Context) {
 	}
 	recordHandlerOperationLog("companion_plugin_update", site.Domain, "success", "version="+version)
 	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"updated": changed, "version": version}))
+}
+
+func writeCompanionUpdateError(c *gin.Context, domain string, err error) {
+	status, message := companionUpdateError(err)
+	recordHandlerOperationLog("companion_plugin_update", domain, "failed", err.Error())
+	c.JSON(status, models.ErrorResponse(message))
+}
+
+func companionUpdateError(err error) (int, string) {
+	switch {
+	case errors.Is(err, executor.ErrWPUpdateNeedsAttention):
+		return http.StatusConflict, "本站有待处理的 WordPress 更新，请在 WP Panel 查看更新日志并处理后重试"
+	case errors.Is(err, executor.ErrMaintenanceBusy):
+		return http.StatusConflict, "网站正在执行其他任务或文件锁状态异常，请在 WP Panel 检查后重试"
+	case errors.Is(err, executor.ErrMaintenanceUnknown):
+		return http.StatusConflict, "无法确认网站维护状态，请在 WP Panel 检查后重试"
+	default:
+		return http.StatusInternalServerError, "配套插件更新失败，请查看 WP Panel 操作日志"
+	}
 }
 
 func (h *CacheHelperHandler) ExportSSLCertificate(c *gin.Context) {
