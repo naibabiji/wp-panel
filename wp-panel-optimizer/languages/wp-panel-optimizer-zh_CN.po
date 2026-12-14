@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: WP Panel Optimizer 1.1.38\n"
+"Project-Id-Version: WP Panel Optimizer 1.1.40\n"
 "Report-Msgid-Bugs-To: https://wp-panel.org/\n"
 "Last-Translator: WP Panel\n"
 "Language-Team: Chinese (China)\n"
@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-09-12 00:00+0000\n"
-"PO-Revision-Date: 2026-10-12T08:12:47+00:00\n"
+"PO-Revision-Date: 2026-12-13 15:40+0000\n"
 "Language: zh_CN\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Domain: wp-panel-optimizer\n"
@@ -1653,3 +1653,127 @@ msgstr "无响应，请检查面板地址"
 #: wp-panel-optimizer.php:143
 msgid "Connection successful"
 msgstr "连接成功"
+
+#: includes/trait-settings.php:260
+msgid "Watermark settings unchanged. Select a valid local PNG first."
+msgstr "水印设置未更改，请先选择有效的本地 PNG 图片。"
+
+#: includes/trait-settings.php:325
+msgid "Watermark"
+msgstr "水印"
+
+#: includes/trait-watermark.php:101
+msgid "Skip watermark for this upload"
+msgstr "本次上传不添加水印"
+
+#: includes/watermark-settings.php:6
+msgid "Top left"
+msgstr "左上"
+
+#: includes/watermark-settings.php:6
+msgid "Top center"
+msgstr "居上"
+
+#: includes/watermark-settings.php:6
+msgid "Top right"
+msgstr "右上"
+
+#: includes/watermark-settings.php:7
+msgid "Middle left"
+msgstr "左中"
+
+#: includes/watermark-settings.php:7
+msgid "Center"
+msgstr "居中"
+
+#: includes/watermark-settings.php:7
+msgid "Middle right"
+msgstr "右中"
+
+#: includes/watermark-settings.php:8
+msgid "Bottom left"
+msgstr "左下"
+
+#: includes/watermark-settings.php:8
+msgid "Bottom center"
+msgstr "居下"
+
+#: includes/watermark-settings.php:8
+msgid "Bottom right"
+msgstr "右下"
+
+#: includes/watermark-settings.php:13
+msgid "Image watermark"
+msgstr "图片水印"
+
+#: includes/watermark-settings.php:14
+msgid "New JPEG, static PNG and static WebP uploads only. WordPress admin uses server-generated thumbnails while enabled. Watermarking re-encodes images permanently, may remove metadata and can increase file size. Keep your originals."
+msgstr "仅处理新上传的 JPEG、静态 PNG 和静态 WebP。开启后，WordPress 后台上传的图片由服务器生成缩略图。添加水印会永久重编码图片，可能丢失元数据或增大文件，请自行保留原图。"
+
+#: includes/watermark-settings.php:18
+msgid "Automatically add a watermark"
+msgstr "自动添加水印"
+
+#: includes/watermark-settings.php:20
+msgid "Watermark unavailable. Select another PNG."
+msgstr "水印图片不可用，请重新选择 PNG 图片。"
+
+#: includes/watermark-settings.php:23
+msgid "Watermark failures to date: %d. Uploads were allowed to continue."
+msgstr "累计 %d 次添加水印失败，已放行上传。"
+
+#: includes/watermark-settings.php:29
+msgid "Select watermark"
+msgstr "选择水印图片"
+
+#: includes/watermark-settings.php:30
+msgid "Remove"
+msgstr "移除"
+
+#: includes/watermark-settings.php:31
+msgid "Transparent PNG recommended. Up to 2 MB and 2048 \u00d7 2048 px. Small logos are never enlarged."
+msgstr "建议使用透明背景的 PNG，最大 2 MB，宽高均不超过 2048 像素。小尺寸水印不会被放大。"
+
+#: includes/watermark-settings.php:32
+msgid "Position"
+msgstr "水印位置"
+
+#: includes/watermark-settings.php:40
+msgid "Relative width"
+msgstr "相对宽度"
+
+#: includes/watermark-settings.php:41
+msgid "Opacity"
+msgstr "不透明度"
+
+#: includes/watermark-settings.php:42
+msgid "Edge distance"
+msgstr "边缘距离"
+
+#: includes/watermark-settings.php:49
+msgid "Min. width"
+msgstr "最小宽度"
+
+#: includes/watermark-settings.php:50
+msgid "Min. height"
+msgstr "最小高度"
+
+#: includes/watermark-settings.php:51
+msgid "Both dimensions must qualify. Set either to 0 for no minimum."
+msgstr "宽高均达到要求才添加水印，设为 0 表示该项不限。"
+
+#: includes/watermark-settings.php:54
+msgid "Watermark preview"
+msgstr "水印效果预览"
+
+#: includes/watermark-settings.php:56
+msgid "Below the minimum size. No watermark will be applied."
+msgstr "图片小于最小尺寸，将跳过水印。"
+
+#: includes/watermark-settings.php:57
+msgid "Change preview image"
+msgstr "更换预览图片"
+
+#: includes/watermark-settings.php:58
+msgid "Preview only. Cropped thumbnails can lose the watermark."
+msgstr "仅供预览，裁剪缩略图时可能切掉水印。"

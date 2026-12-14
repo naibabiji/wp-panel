@@ -2,7 +2,7 @@
 # This file is distributed under the GPL-2.0+.
 msgid ""
 msgstr ""
-"Project-Id-Version: WP Panel Optimizer 1.1.39\n"
+"Project-Id-Version: WP Panel Optimizer 1.1.40\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/wp-panel-optimizer\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1657,4 +1657,128 @@ msgstr ""
 
 #: wp-panel-optimizer.php:143
 msgid "Connection successful"
+msgstr ""
+
+#: includes/trait-settings.php:260
+msgid "Watermark settings unchanged. Select a valid local PNG first."
+msgstr ""
+
+#: includes/trait-settings.php:325
+msgid "Watermark"
+msgstr ""
+
+#: includes/trait-watermark.php:101
+msgid "Skip watermark for this upload"
+msgstr ""
+
+#: includes/watermark-settings.php:6
+msgid "Top left"
+msgstr ""
+
+#: includes/watermark-settings.php:6
+msgid "Top center"
+msgstr ""
+
+#: includes/watermark-settings.php:6
+msgid "Top right"
+msgstr ""
+
+#: includes/watermark-settings.php:7
+msgid "Middle left"
+msgstr ""
+
+#: includes/watermark-settings.php:7
+msgid "Center"
+msgstr ""
+
+#: includes/watermark-settings.php:7
+msgid "Middle right"
+msgstr ""
+
+#: includes/watermark-settings.php:8
+msgid "Bottom left"
+msgstr ""
+
+#: includes/watermark-settings.php:8
+msgid "Bottom center"
+msgstr ""
+
+#: includes/watermark-settings.php:8
+msgid "Bottom right"
+msgstr ""
+
+#: includes/watermark-settings.php:13
+msgid "Image watermark"
+msgstr ""
+
+#: includes/watermark-settings.php:14
+msgid "New JPEG, static PNG and static WebP uploads only. WordPress admin uses server-generated thumbnails while enabled. Watermarking re-encodes images permanently, may remove metadata and can increase file size. Keep your originals."
+msgstr ""
+
+#: includes/watermark-settings.php:18
+msgid "Automatically add a watermark"
+msgstr ""
+
+#: includes/watermark-settings.php:20
+msgid "Watermark unavailable. Select another PNG."
+msgstr ""
+
+#: includes/watermark-settings.php:23
+msgid "Watermark failures to date: %d. Uploads were allowed to continue."
+msgstr ""
+
+#: includes/watermark-settings.php:29
+msgid "Select watermark"
+msgstr ""
+
+#: includes/watermark-settings.php:30
+msgid "Remove"
+msgstr ""
+
+#: includes/watermark-settings.php:31
+msgid "Transparent PNG recommended. Up to 2 MB and 2048 \u00d7 2048 px. Small logos are never enlarged."
+msgstr ""
+
+#: includes/watermark-settings.php:32
+msgid "Position"
+msgstr ""
+
+#: includes/watermark-settings.php:40
+msgid "Relative width"
+msgstr ""
+
+#: includes/watermark-settings.php:41
+msgid "Opacity"
+msgstr ""
+
+#: includes/watermark-settings.php:42
+msgid "Edge distance"
+msgstr ""
+
+#: includes/watermark-settings.php:49
+msgid "Min. width"
+msgstr ""
+
+#: includes/watermark-settings.php:50
+msgid "Min. height"
+msgstr ""
+
+#: includes/watermark-settings.php:51
+msgid "Both dimensions must qualify. Set either to 0 for no minimum."
+msgstr ""
+
+#: includes/watermark-settings.php:54
+msgid "Watermark preview"
+msgstr ""
+
+#: includes/watermark-settings.php:56
+msgid "Below the minimum size. No watermark will be applied."
+msgstr ""
+
+#: includes/watermark-settings.php:57
+msgid "Change preview image"
+msgstr ""
+
+#: includes/watermark-settings.php:58
+msgid "Preview only. Cropped thumbnails can lose the watermark."
 msgstr ""

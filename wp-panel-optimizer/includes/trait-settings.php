@@ -44,6 +44,16 @@ trait WPP_Optimizer_Settings_Trait {
         add_action(self::PRELOAD_HOOK, [__CLASS__, 'process_preload_batch']);
         self::maybe_process_preload_tick();
         self::image_optimizer_init();
+        if (is_admin() && self::watermark_settings()['enabled'] && self::image_optimizer_env_ready()) {
+            // WP 7.1+ client-generated sizes come from the unmarked original
+            // and do not inherit per-upload fields. Let core derive them on
+            // the server. Leave REST routes and non-admin clients unchanged.
+            if (!wp_doing_ajax()) {
+                add_filter('wp_client_side_media_processing_enabled', '__return_false');
+            }
+            add_action('pre-upload-ui', [__CLASS__, 'watermark_skip_control']);
+            add_action('wp_enqueue_media', [__CLASS__, 'watermark_upload_assets']);
+        }
 
     }
 
@@ -96,6 +106,13 @@ trait WPP_Optimizer_Settings_Trait {
     }
 
     public static function settings_assets($hook) {
+        if ($hook === 'media-new.php' && self::watermark_settings()['enabled'] && self::image_optimizer_env_ready()) {
+            self::watermark_upload_assets();
+        }
+        if ($hook === 'settings_page_wp-panel-optimizer') {
+            wp_enqueue_media();
+            wp_enqueue_script('wpp-watermark', plugin_dir_url(WPP_OPTIMIZER_PLUGIN_FILE) . 'assets/watermark.js', ['media-views'], self::VERSION, true);
+        }
         if (!in_array($hook, ['settings_page_wp-panel-optimizer', 'settings_page_wp-panel-managed-mail'], true)) {
             return;
         }
@@ -245,6 +262,9 @@ trait WPP_Optimizer_Settings_Trait {
                 $errMsg = is_wp_error($pushed) ? $pushed->get_error_message() : __('Unknown error', 'wp-panel-optimizer');
                 $notice = '<div class="wpp-page-notice wpp-page-notice--warning"><p><strong>' . esc_html__('Note:', 'wp-panel-optimizer') . '</strong> ' . esc_html__('Settings were saved locally but failed to sync to the panel. Error message:', 'wp-panel-optimizer') . ' <code>' . esc_html($errMsg) . '</code></p><p>' . esc_html__('The next time you open this page, state will be pulled from the panel and may overwrite these changes. Please check whether "Verify panel connection" in the plugin settings works.', 'wp-panel-optimizer') . '</p></div>';
             }
+            if (!self::save_watermark()) {
+                $notice .= '<div class="wpp-page-notice wpp-page-notice--warning"><p>' . esc_html__('Watermark settings unchanged. Select a valid local PNG first.', 'wp-panel-optimizer') . '</p></div>';
+            }
             if ($switchedToWebp) {
                 $notice .= '<div class="wpp-page-notice wpp-page-notice--info"><p><strong>' . esc_html__('WebP mode is enabled.', 'wp-panel-optimizer') . '</strong> ' . esc_html__('Newly uploaded JPG/PNG images are converted automatically to smaller WebP files; the originals are no longer kept. The vast majority of sites can switch without any impact; if some email notifications, share cards, or older plugins turn out to need the original format later, the affected WebP images can be converted back to JPG/PNG at any time.', 'wp-panel-optimizer') . '</p></div>';
             }
@@ -304,6 +324,12 @@ trait WPP_Optimizer_Settings_Trait {
             $imageModeLabel = !$imageEnvReady
                 ? __('Environment not ready', 'wp-panel-optimizer')
                 : ($imageMode === self::IMAGE_MODE_WEBP ? __('WebP conversion', 'wp-panel-optimizer') : ($imageMode === self::IMAGE_MODE_OPTIMIZE ? __('Compression', 'wp-panel-optimizer') : __('Off', 'wp-panel-optimizer')));
+
+            $mark = self::watermark_settings();
+            $hasMark = $imageEnvReady && $mark['enabled'];
+            if ($hasMark) {
+                $imageModeLabel = ($imageMode === self::IMAGE_MODE_OFF ? '' : $imageModeLabel . ' + ') . __('Watermark', 'wp-panel-optimizer');
+            }
 
             // 预加载状态派生：仅用于展示，不改变任何业务逻辑。
             $preloadRunning = !empty($preloadStatus['running']);
@@ -373,8 +399,8 @@ trait WPP_Optimizer_Settings_Trait {
                 </div>
                 <div class="wpp-readout__item">
                     <span class="wpp-readout__label"><?php echo esc_html__('Image handling', 'wp-panel-optimizer'); ?></span>
-                    <span class="wpp-readout__value <?php echo $imageEnvReady && $imageMode !== self::IMAGE_MODE_OFF ? 'is-ok' : 'is-idle'; ?>">
-                        <span class="wpp-flag wpp-flag--<?php echo $imageEnvReady && $imageMode !== self::IMAGE_MODE_OFF ? 'ok' : 'idle'; ?>" aria-hidden="true"></span>
+                    <span class="wpp-readout__value <?php echo ($hasMark || ($imageEnvReady && $imageMode !== self::IMAGE_MODE_OFF)) ? 'is-ok' : 'is-idle'; ?>">
+                        <span class="wpp-flag wpp-flag--<?php echo ($hasMark || ($imageEnvReady && $imageMode !== self::IMAGE_MODE_OFF)) ? 'ok' : 'idle'; ?>" aria-hidden="true"></span>
                         <?php echo esc_html($imageModeLabel); ?>
                     </span>
                 </div>
@@ -582,6 +608,8 @@ trait WPP_Optimizer_Settings_Trait {
                             </div>
                         </div>
                     </section>
+
+                    <?php require __DIR__ . '/watermark-settings.php'; ?>
 
                     <section class="wpp-section">
                         <header class="wpp-section__head">

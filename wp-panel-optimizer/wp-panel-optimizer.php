@@ -3,7 +3,7 @@
  * Plugin Name: WP Panel Optimizer
  * Plugin URI:  https://wp-panel.org/
  * Description: Companion plugin for the WP Panel hosting panel: manages FastCGI cache, preload, debug mode, post revisions, memory limits and other optimizations. Clears the cache automatically when posts are published or updated.
- * Version:     1.1.39
+ * Version:     1.1.40
  * Author:      WP Panel
  * Author URI:  https://wp-panel.org/
  * License:     GPL-2.0+
@@ -47,6 +47,8 @@ function wpp_optimizer_uninstall() {
     delete_option('wpp_optimizer_image_jpeg_quality');
     delete_option('wpp_optimizer_image_webp_quality');
     delete_option('wpp_optimizer_image_skipped_count');
+    delete_option('wpp_optimizer_image_watermark');
+    delete_option('wpp_optimizer_image_watermark_failures');
 	delete_option('wpp_optimizer_managed_mail_enabled');
 	delete_option('wpp_optimizer_managed_mail_logging');
 	delete_option('wpp_optimizer_managed_mail_retention_days');
@@ -64,6 +66,7 @@ define('WPP_OPTIMIZER_PLUGIN_FILE', __FILE__);
 require_once __DIR__ . '/includes/trait-config.php';
 require_once __DIR__ . '/includes/trait-cache.php';
 require_once __DIR__ . '/includes/trait-settings.php';
+require_once __DIR__ . '/includes/trait-watermark.php';
 require_once __DIR__ . '/includes/trait-image-optimizer.php';
 require_once __DIR__ . '/includes/trait-maintenance.php';
 require_once __DIR__ . '/includes/trait-anomaly-monitor.php';
@@ -80,11 +83,12 @@ class WP_Panel_Optimizer {
     use WPP_Optimizer_Cache_Trait;
     use WPP_Optimizer_Settings_Trait;
     use WPP_Optimizer_Image_Trait;
+    use WPP_Optimizer_Watermark_Trait;
     use WPP_Optimizer_Maintenance_Trait;
     use WPP_Optimizer_Anomaly_Monitor_Trait;
 	use WPP_Optimizer_Managed_Mail_Trait;
 
-    const VERSION = '1.1.39';
+    const VERSION = '1.1.40';
 
     const OPTION_FCACHE_ENABLED = 'wpp_optimizer_fcache_enabled';
     const OPTION_FCACHE_TTL     = 'wpp_optimizer_fcache_ttl';

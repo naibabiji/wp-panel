@@ -125,7 +125,14 @@ trait WPP_Optimizer_Image_Trait {
      */
     public static function convert_uploaded_image($file) {
         $mode = self::image_optimizer_mode();
-        if ($mode === self::IMAGE_MODE_OFF) {
+        $mark = self::watermark_settings();
+        $watermarkEnabled = $mark['enabled'];
+        $action = $_POST['wpp_mark_action'] ?? '';
+        if (is_string($action) && $action && current_user_can('upload_files') &&
+            wp_verify_nonce($action, 'wpp-skip-mark')) {
+            $mark['enabled'] = false;
+        }
+        if (($mode === self::IMAGE_MODE_OFF && !$mark['enabled']) || !self::image_optimizer_env_ready()) {
             return $file;
         }
 
@@ -146,17 +153,28 @@ trait WPP_Optimizer_Image_Trait {
             return $file;
         }
 
-        // 第 2 步：真实类型嗅探（只读文件头，不做完整解码），只放行 JPEG/PNG。
+        // 第 2 步：真实类型嗅探（只读文件头，不做完整解码），只放行 JPEG/PNG 和水印所需的静态 WebP。
         $imageInfo = @getimagesize($file['tmp_name']);
         if (!$imageInfo || empty($imageInfo['mime'])) {
             return $file;
         }
         $sourceMime = $imageInfo['mime'];
-        if ($sourceMime === 'image/webp') {
-            // 幂等：本来就是 webp，不需要处理。
+        if (isset($_POST['wpp_mark_asset']) && is_string($_POST['wpp_mark_asset']) &&
+            current_user_can('manage_options') && wp_verify_nonce($_POST['wpp_mark_asset'], 'wpp-mark-asset')) {
             return $file;
         }
-        if (!in_array($sourceMime, ['image/jpeg', 'image/png'], true)) {
+        if ($sourceMime === 'image/png' && $watermarkEnabled && !self::static_png($file['tmp_name'])) {
+            return $file;
+        }
+        $webp = $sourceMime === 'image/webp';
+        $onlyMark = $webp || $mode === self::IMAGE_MODE_OFF;
+        if ($webp) {
+            // Extended WebP carries the animation flag in VP8X.
+            if (!$mark['enabled']) return $file;
+            $header = @file_get_contents($file['tmp_name'], false, null, 0, 21);
+            if (!$header || strlen($header) < 21 ||
+                (substr($header, 12, 4) === 'VP8X' && (ord($header[20]) & 2))) return $file;
+        } elseif (!in_array($sourceMime, ['image/jpeg', 'image/png'], true)) {
             return $file;
         }
 
@@ -169,31 +187,45 @@ trait WPP_Optimizer_Image_Trait {
             return $file;
         }
 
-        $image = ($sourceMime === 'image/jpeg')
-            ? @imagecreatefromjpeg($file['tmp_name'])
-            : @imagecreatefrompng($file['tmp_name']);
+        $decoder = match ($sourceMime) {
+            'image/jpeg' => 'imagecreatefromjpeg',
+            'image/png' => 'imagecreatefrompng',
+            'image/webp' => 'imagecreatefromwebp',
+        };
+        $image = is_callable($decoder) ? @$decoder($file['tmp_name']) : false;
         if (!$image) {
-            // GD 不支持的变体（例如 CMYK JPEG）会在这里返回 false。
-            self::bump_image_skipped_count();
+            if ($mark['enabled']) self::watermark_failed();
+            if (!$onlyMark) self::bump_image_skipped_count();
             return $file;
         }
 
         if ($sourceMime === 'image/jpeg') {
             self::apply_exif_orientation($image, $file['tmp_name']);
         }
+        $marked = false;
+        if ($mark['enabled'] && imagesx($image) >= $mark['width'] && imagesy($image) >= $mark['height']) {
+            $marked = self::apply_watermark($image, $mark);
+            if (!$marked) self::watermark_failed();
+        }
+        if (!$marked && $onlyMark) return $file;
 
         $targetMime = ($mode === self::IMAGE_MODE_WEBP) ? 'image/webp' : $sourceMime;
         $encoded = self::encode_image($image, $targetMime);
-        imagedestroy($image);
+        if ($marked && !$encoded && $targetMime !== $sourceMime) {
+            $targetMime = $sourceMime;
+            $encoded = self::encode_image($image, $sourceMime);
+        }
+        unset($image);
 
         if ($encoded === false || $encoded === '') {
+            if ($marked) self::watermark_failed();
             self::bump_image_skipped_count();
             return $file;
         }
 
         // 体积比较必须在覆盖写回 tmp_name 之前完成——如果实现成"先覆盖、再比较、
         // 发现更大再后悔"，这时候原文件已经被转换结果覆盖掉了，兜底名存实亡。
-        if (strlen($encoded) >= $size) {
+        if (!$marked && strlen($encoded) >= $size) {
             self::bump_image_skipped_count();
             return $file;
         }
@@ -208,10 +240,12 @@ trait WPP_Optimizer_Image_Trait {
         // 大小不超过 IMAGE_MAX_UPLOAD_BYTES），写失败时尽力恢复，不留半写文件。
         $originalBytes = @file_get_contents($file['tmp_name']);
         if ($originalBytes === false) {
+            if ($marked) self::watermark_failed();
             self::bump_image_skipped_count();
             return $file;
         }
-        if (@file_put_contents($file['tmp_name'], $encoded) === false) {
+        if (@file_put_contents($file['tmp_name'], $encoded) !== strlen($encoded)) {
+            if ($marked) self::watermark_failed();
             @file_put_contents($file['tmp_name'], $originalBytes);
             self::bump_image_skipped_count();
             return $file;
@@ -225,6 +259,8 @@ trait WPP_Optimizer_Image_Trait {
             $file['name'] = $newName;
         }
         $file['type'] = $targetMime;
+        $file['size'] = strlen($encoded);
+        clearstatcache(true, $file['tmp_name']);
 
         return $file;
     }

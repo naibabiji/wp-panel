@@ -1563,3 +1563,19 @@
         white-space: normal;
     }
 }
+
+/* Upload watermark */
+#wpp-mark .wpp-mark-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.2fr); gap:28px; margin-top:20px; }
+#wpp-logo-preview:not([hidden]) { display:block; max-width:100%; max-height:70px; background:#dce3e9; margin-bottom:12px; }
+#wpp-logo-remove { margin-inline-start:12px; }
+#wpp-mark canvas { display:block; margin:12px 0; max-width:100%; max-height:410px; background:#eee; }
+#wpp-mark .wpp-mark-positions { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin:8px 0 18px; }
+#wpp-mark .wpp-mark-positions input { position:absolute; opacity:0; }
+#wpp-mark .wpp-mark-positions span { display:block; padding:8px 2px; border:1px solid #c3ced9; border-radius:5px; text-align:center; }
+#wpp-mark .wpp-mark-positions input:checked + span { background:#1564a6; border-color:#1564a6; color:white; }
+#wpp-mark .wpp-mark-positions input:focus-visible + span { outline:2px solid #1564a6; outline-offset:2px; }
+#wpp-mark .wpp-mark-range { display:grid; grid-template-columns:7em 1fr 3em; gap:6px; margin-bottom:15px; align-items:center; }
+#wpp-mark input[type=range] { width:100%; min-width:0; }
+#wpp-mark input[type=number] { width:76px; }
+#wpp-mark .wpp-field__note { margin:8px 0 16px; }
+@media (max-width:1000px) { #wpp-mark .wpp-mark-grid { grid-template-columns:minmax(0, 1fr); } }
