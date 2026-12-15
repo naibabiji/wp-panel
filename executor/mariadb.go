@@ -58,6 +58,13 @@ func runMySQLInput(rootPassword, input string, args ...string) error {
 	return nil
 }
 
+// MariaDB treats underscores as wildcards in database-level GRANT patterns,
+// even inside backticks. Site identifiers contain only letters, digits and _.
+func siteDatabaseGrant(dbName, dbUser string) string {
+	target := strings.ReplaceAll(dbName, "_", `\_`)
+	return fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost';", target, dbUser)
+}
+
 func createMigrationMariaDBDatabase(dbName, dbUser, dbPassword string, cfg *config.Config) error {
 	if cfg == nil || !isValidMySQLIdentifier(dbName) || !isValidMySQLIdentifier(dbUser) || len(dbPassword) < 24 || !mysqlIdentifierPattern.MatchString(dbPassword) {
 		return fmt.Errorf("invalid migration database identity")
@@ -118,7 +125,7 @@ func createMariaDBDatabase(dbName, dbUser, dbPassword string, cfg *config.Config
 	}
 
 	if err := runMySQL(cfg.MariaDB.RootPassword, "-u", cfg.MariaDB.RootUser, "-e",
-		fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost'", dbName, dbUser)); err != nil {
+		siteDatabaseGrant(dbName, dbUser)); err != nil {
 		return err
 	}
 

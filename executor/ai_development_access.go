@@ -842,7 +842,11 @@ func VerifyAIDevelopmentDatabaseIsolation(ctx context.Context, site AIDevelopmen
 	if err != nil {
 		return fmt.Errorf("inspect database grants: %w", err)
 	}
-	grants := strings.TrimSpace(string(out))
+	return verifyAIDevelopmentGrants(site.DBName, string(out))
+}
+
+func verifyAIDevelopmentGrants(dbName, grants string) error {
+	grants = strings.TrimSpace(grants)
 	if grants == "" {
 		return errors.New("database grants are empty")
 	}
@@ -854,10 +858,18 @@ func VerifyAIDevelopmentDatabaseIsolation(ctx context.Context, site AIDevelopmen
 			return fmt.Errorf("database user has forbidden privilege: %s", token)
 		}
 	}
-	allowedDBTarget := "ON `" + strings.ToUpper(strings.ReplaceAll(site.DBName, "`", "``")) + "`.*"
-	for _, line := range strings.Split(upper, "\n") {
+	// Portable imports escape literal underscores in GRANT patterns.
+	// mariadb --batch doubles each backslash in SHOW GRANTS output.
+	plain := "`" + dbName + "`.*"
+	escaped := strings.ReplaceAll(plain, "_", `\\_`)
+	for _, line := range strings.Split(grants, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "GRANT USAGE ON *.*") || strings.Contains(line, allowedDBTarget) {
+		if line == "" || strings.HasPrefix(line, "GRANT USAGE ON *.* TO ") {
+			continue
+		}
+		_, rest, hasOn := strings.Cut(line, " ON ")
+		target, _, hasTo := strings.Cut(rest, " TO ")
+		if strings.HasPrefix(line, "GRANT ") && hasOn && hasTo && (target == plain || target == escaped) {
 			continue
 		}
 		// A GRANT without an ON clause is a role assignment. Roles can inherit

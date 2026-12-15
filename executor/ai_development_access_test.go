@@ -497,3 +497,50 @@ func TestReadSSHHostKnownHostsFailsClosed(t *testing.T) {
 		t.Fatal("missing host keys were accepted")
 	}
 }
+
+func TestAIDevelopmentDatabaseGrants(t *testing.T) {
+	const usage = "GRANT USAGE ON *.* TO 'site'@'localhost'\n"
+	const imported = "GRANT ALL PRIVILEGES ON `db\\\\_my\\\\_site`.* TO 'site'@'localhost'"
+	for _, tc := range []struct {
+		name, grant string
+		ok          bool
+	}{
+		{"ordinary", "GRANT ALL PRIVILEGES ON `db_my_site`.* TO 'site'@'localhost'", true},
+		{"imported", imported, true},
+		{"extra database", imported + "\nGRANT SELECT ON `db\\\\_other`.* TO 'site'@'localhost'", false},
+		{"case differs", "GRANT SELECT ON `DB\\\\_MY\\\\_SITE`.* TO 'site'@'localhost'", false},
+		{"wildcard", "GRANT SELECT ON `db\\\\_my%`.* TO 'site'@'localhost'", false},
+		{"global", "GRANT SELECT ON *.* TO 'site'@'localhost'", false},
+		{"role", "GRANT `other` TO 'site'@'localhost'", false},
+		{"grant option", imported + " WITH GRANT OPTION", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := verifyAIDevelopmentGrants("db_my_site", usage+tc.grant); (err == nil) != tc.ok {
+				t.Fatalf("verify grants error = %v, want success = %v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestAIDevelopmentEnableWithEscapedDatabaseGrant(t *testing.T) {
+	for _, kind := range []string{"php", "wordpress"} {
+		t.Run(kind, func(t *testing.T) {
+			prefix := "wp"
+			if kind == "php" {
+				prefix = "php"
+			}
+			site := AIDevelopmentSite{ID: 9, SiteType: kind, Domain: "example.com", SystemUser: prefix + "_example", WebRoot: t.TempDir(), DBName: "db_example", DBUser: "user_example"}
+			fake := &fakeAIDevelopmentSystem{passwd: aiDevelopmentPasswd{Home: "/nonexistent", Shell: "/usr/sbin/nologin"}}
+			service := &AIDevelopmentAccessService{db: openAIDevelopmentTestDB(t), system: fake, verify: func(_ context.Context, site AIDevelopmentSite) error {
+				return verifyAIDevelopmentGrants(site.DBName, "GRANT ALL PRIVILEGES ON `db\\\\_example`.* TO 'user_example'@'localhost'")
+			}}
+			if err := service.Enable(context.Background(), site, "ssh-ed25519 key", "fingerprint", "tester", false, false, false); err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			if err := service.db.QueryRow("SELECT status FROM website_ai_development_access WHERE site_id=9").Scan(&status); err != nil || status != "enabled" {
+				t.Fatalf("status=%q err=%v", status, err)
+			}
+		})
+	}
+}

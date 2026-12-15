@@ -297,7 +297,7 @@ func (s *PortableImports) createPortableDatabase(id string, proof *portableClean
 	if err := recordAccount(); err != nil {
 		return err
 	}
-	grant := fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost';", strings.ReplaceAll(res.DBName, "_", `\_`), res.DBUser)
+	grant := siteDatabaseGrant(res.DBName, res.DBUser)
 	if err := runMySQLInput(cfg.RootPassword, grant, "-u", cfg.RootUser); err != nil {
 		return errors.New("无法授予站点数据库账号权限")
 	}
