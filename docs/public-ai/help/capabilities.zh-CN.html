@@ -3,7 +3,7 @@
 <!-- /wp:paragraph -->
 
 <!-- wp:paragraph -->
-<p>本页内容由 WP Panel 维护者对照源代码逐项核对，适用于 v1.15.9，最后核对于 2026-12-14。本页没有列出的功能，表示 WP Panel 当前不提供。</p>
+<p>本页内容由 WP Panel 维护者对照源代码逐项核对，适用于 v1.15.10，最后核对于 2026-12-15。本页没有列出的功能，表示 WP Panel 当前不提供。</p>
 <!-- /wp:paragraph -->
 
 <!-- wp:heading -->
@@ -99,11 +99,11 @@
 <!-- /wp:heading -->
 
 <!-- wp:paragraph -->
-<p>每个网站拥有独立的 MariaDB 数据库和独立的数据库用户，该用户只被授权访问自己的数据库。</p>
+<p>每个网站都有独立的 MariaDB 数据库和账号。普通建站、重装 WordPress 和从备份建站时，面板按完整库名授权，库名中的下划线按普通字符处理。</p>
 <!-- /wp:paragraph -->
 
 <!-- wp:paragraph -->
-<p><strong>边界：</strong>所有网站共用同一个 MariaDB 服务；某个网站的大量慢查询会占用全局数据库资源。</p>
+<p><strong>边界：</strong>升级不会改写已有账号的权限。网站搬家接收端沿用原有授权规则。所有网站共用一个 MariaDB 服务，单站大量慢查询会占用共享资源。</p>
 <!-- /wp:paragraph -->
 
 <!-- wp:heading {"level":3} -->
