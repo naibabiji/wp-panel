@@ -4,7 +4,7 @@
 
 WP Panel 是专为 WordPress 和 AI 网站开发打造的轻量服务器管理面板。这款开源面板在纯净 Debian 13 VPS 上托管 WordPress 和通用 PHP 网站，可按网站授权本地 AI 编程工具通过 SSH/SFTP 部署和更新代码。它以单个 Go 程序运行，直接在系统上安装和管理 Nginx、PHP 8.3、MariaDB、Redis、Fail2ban 和 nftables，不是通用 Linux 面板，也不是 Docker 平台。
 
-Facts below apply to v1.15.10 and were last reviewed on 2026-12-16. Treat features not listed in the full facts file as not provided.
+Facts below apply to v1.16.0 and were last reviewed on 2026-12-16. Treat features not listed in the full facts file as not provided.
 
 ## Key facts
 
