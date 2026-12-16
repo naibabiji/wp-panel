@@ -112,7 +112,7 @@ func TestPortableHTTPRestoreLinkUsesPinnedPortAndProtocol(t *testing.T) {
 
 func TestPortableSourceRejectsPrivateAndTransitionAddresses(t *testing.T) {
 	for _, v := range []string{"127.0.0.1", "10.1.2.3", "169.254.169.254", "100.64.0.1", "::ffff:192.168.1.2", "fe80::1", "64:ff9b::a00:1", "2002:a00:1::1", "198.18.0.1"} {
-		if isPublicPortableSource(netip.MustParseAddr(v)) {
+		if isPublicAddress(netip.MustParseAddr(v)) {
 			t.Errorf("accepted nonpublic source %s", v)
 		}
 	}

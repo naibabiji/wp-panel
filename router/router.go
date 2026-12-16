@@ -24,6 +24,19 @@ import (
 var panelVersion string
 
 var i18nKeys = []string{
+	"dns.copied",
+	"dns.copy_failed",
+	"dns.protocol",
+	"dns.path",
+	"dns.port",
+	"dns.invalid",
+	"dns.duplicate",
+	"dns.failed",
+	"dns.missing",
+	"dns.observed",
+	"dns.matched",
+	"dns.mixed",
+	"dns.different",
 	"settings.maintenance_state_attention",
 	"settings.maintenance_state_reboot_unknown",
 	"settings.maintenance_install_deferred",
@@ -1698,6 +1711,7 @@ func SetupRouter(cfg *config.Config, tmplFS embed.FS, staticFS embed.FS, version
 	protected.POST("/api/wp-fleet/inventory-refresh", wpFleetOverviewHandler.RefreshAll)
 	protected.POST("/api/websites", websiteHandler.Create)
 	protected.POST("/api/websites/ssl-preflight", websiteHandler.SSLPreflight)
+	protected.POST("/api/websites/dns-guide", websiteHandler.DNSGuide)
 	protected.GET("/api/websites/:id", websiteHandler.Get)
 	protected.GET("/api/websites/:id/wp-inventory", wpInventoryHandler.Summary)
 	protected.POST("/api/websites/:id/wp-inventory/refresh", wpInventoryHandler.Refresh)

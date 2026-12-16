@@ -19,7 +19,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/naibabiji/wp-panel/config"
-	"golang.org/x/net/publicsuffix"
 )
 
 var (
@@ -324,7 +323,7 @@ func (s *PortableImports) begin(raw []byte, bundleSize int64, remote PortableRem
 	now := time.Now()
 	aliases := ""
 	if remote.IP != "" {
-		aliases = PortableAliasSuggestion(address.Host)
+		aliases = SuggestDomainAlias(address.Host)
 	}
 	_, err = s.db.Exec(`INSERT INTO portable_import_tasks(id, backup_id, manifest_sha256, domain, url, bundle_size, expires_at, updated_at, aliases)
 		VALUES (?,?,?,?,?,?,?,?,?)`, id, m.ID, digest, strings.ToLower(address.Host), address.String(), bundleSize, now.Add(7*24*time.Hour).Unix(), now.Unix(), aliases)
@@ -508,30 +507,6 @@ func (s *PortableImports) Upload(id, name string, offset int64, data []byte) (in
 	now := time.Now()
 	_, err = s.db.Exec("UPDATE portable_import_tasks SET expires_at=?, updated_at=? WHERE id=?", now.Add(7*24*time.Hour).Unix(), now.Unix(), id)
 	return offset + int64(len(data)), err
-}
-
-// PortableAliasSuggestion pairs a public registrable domain and its www form.
-func PortableAliasSuggestion(domain string) string {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	if !IsValidDomain(domain) {
-		return ""
-	}
-	_, icann := publicsuffix.PublicSuffix(domain)
-	if !icann {
-		return ""
-	}
-	registered, err := publicsuffix.EffectiveTLDPlusOne(domain)
-	if err != nil {
-		return ""
-	}
-	www := "www." + registered
-	if domain == www {
-		return registered
-	}
-	if domain == registered && IsValidDomain(www) {
-		return www
-	}
-	return ""
 }
 
 func checkPortableDomainAndMigration(ctx context.Context, domain string, aliases []string) error {

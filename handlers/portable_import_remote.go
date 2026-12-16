@@ -73,34 +73,12 @@ func portableLinkPort(scheme string) string {
 	return "443"
 }
 
-// Use only globally routed addresses and exclude IPv6 transition prefixes
-// that can encode other destinations.
-func isPublicPortableSource(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.Zone() != "" || isBlockedRemoteImportIP(net.IP(ip.AsSlice())) {
-		return false
-	}
-	if ip.Is6() {
-		return netip.MustParsePrefix("2000::/3").Contains(ip) &&
-			!netip.MustParsePrefix("2001::/23").Contains(ip) &&
-			!netip.MustParsePrefix("2001:db8::/32").Contains(ip) &&
-			!netip.MustParsePrefix("2002::/16").Contains(ip) &&
-			!netip.MustParsePrefix("3fff::/20").Contains(ip)
-	}
-	for _, prefix := range []string{"192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4"} {
-		if netip.MustParsePrefix(prefix).Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
-
 func parsePortableSourceIP(raw string) (netip.Addr, error) {
 	if strings.TrimSpace(raw) == "" {
 		return netip.Addr{}, nil
 	}
 	ip, err := netip.ParseAddr(strings.TrimSpace(raw))
-	if err != nil || !isPublicPortableSource(ip) {
+	if err != nil || !isPublicAddress(ip) {
 		return netip.Addr{}, errors.New("请输入老服务器的公网 IPv4 或 IPv6 地址，无需填写端口")
 	}
 	return ip.Unmap(), nil
@@ -112,7 +90,7 @@ func resolvePortableSource(ctx context.Context, host string) ([]netip.Addr, erro
 		return nil, errors.New("无法解析源站地址")
 	}
 	for _, ip := range ips {
-		if !isPublicPortableSource(ip) {
+		if !isPublicAddress(ip) {
 			return nil, errors.New("源站必须解析到公网地址")
 		}
 	}
@@ -128,7 +106,7 @@ func portableSourceClient(host, scheme string, ip netip.Addr, dial func(context.
 		DisableCompression:    true,
 		DisableKeepAlives:     true,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			if address != net.JoinHostPort(host, port) || !isPublicPortableSource(ip) {
+			if address != net.JoinHostPort(host, port) || !isPublicAddress(ip) {
 				return nil, errors.New("源站地址无效")
 			}
 			return dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
@@ -228,7 +206,7 @@ func (h PortableImportHandler) RemotePreview(c *gin.Context) {
 		}
 		if source.IP != "" && !manualIP.IsValid() {
 			ip, parseErr := netip.ParseAddr(source.IP)
-			if !link.matchesSource(source) || parseErr != nil || !isPublicPortableSource(ip) {
+			if !link.matchesSource(source) || parseErr != nil || !isPublicAddress(ip) {
 				h.respond(c, nil, errors.New("链接与固定来源不符，请在确需更换来源时明确选择更换"))
 				return
 			}
@@ -274,7 +252,7 @@ func (h PortableImportHandler) RemoteSubmit(c *gin.Context) {
 		return
 	}
 	ip, parseErr := netip.ParseAddr(source.IP)
-	if link.job != job || !link.matchesSource(source) || parseErr != nil || !isPublicPortableSource(ip) {
+	if link.job != job || !link.matchesSource(source) || parseErr != nil || !isPublicAddress(ip) {
 		h.respond(c, nil, errors.New("请先用这份备份的链接预览来源"))
 		return
 	}

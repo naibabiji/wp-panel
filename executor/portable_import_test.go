@@ -580,7 +580,7 @@ func TestPortableImportTemporaryCertificate(t *testing.T) {
 	}
 }
 
-func TestPortableAliasSuggestion(t *testing.T) {
+func TestSuggestDomainAlias(t *testing.T) {
 	for domain, expected := range map[string]string{
 		"18kcustoms.com": "www.18kcustoms.com", "example.com.au": "www.example.com.au",
 		" Example.CO.UK ": "www.example.co.uk", "shop.example.com": "",
@@ -589,7 +589,7 @@ func TestPortableAliasSuggestion(t *testing.T) {
 		"example.github.io": "", "www.example.github.io": "", "com.au": "", "bad domain.com": "",
 		"www.com": "www.www.com", "www.www.com": "www.com",
 	} {
-		if got := PortableAliasSuggestion(domain); got != expected {
+		if got := SuggestDomainAlias(domain); got != expected {
 			t.Errorf("%q: got %q, want %q", domain, got, expected)
 		}
 	}

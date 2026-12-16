@@ -1,5 +1,6 @@
 {{template "base" .}}
 {{define "websites_detail_content"}}
+{{template "dns_assets" .}}
 <div x-data="websiteDetail()" x-init="init()">
 
     <div class="flex items-center justify-between mb-6">
@@ -20,7 +21,11 @@
             <dl class="space-y-3">
                 <div><dt class="text-sm text-gray-400">{{t .Lang "website.domain"}}</dt><dd><a :href="(site.ssl_enabled ? 'https' : 'http') + '://' + site.domain" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline" x-text="site.domain"></a></dd></div>
                 <div><dt class="text-sm text-gray-400">{{t .Lang "website.aliases"}}</dt><dd class="text-white" x-text="site.aliases || t('common.none')"></dd></div>
-                <div class="pt-2">
+                <div class="pt-2" x-data="{ dnsOpen: false }">
+                    <button type="button" class="btn-secondary text-sm" @click="dnsOpen = true; $refs.dnsDialog.showModal()">{{t .Lang "dns.view"}}</button>
+                    <dialog class="card dns-dialog" x-ref="dnsDialog" @close="dnsOpen = false" aria-label="{{t .Lang "dns.title"}}">
+                        <template x-if="dnsOpen">{{template "dns_guide" .}}</template>
+                    </dialog>
                     <button @click="openDomainModal()" class="text-sm py-1.5 px-3 rounded" style="background-color: #1e3a5f; color: #93c5fd;">{{t .Lang "website.edit_domain"}}</button>
                     <a :href="(document.body.dataset.panelPrefix || '') + '/files?site_id=' + site.id" class="text-sm py-1.5 px-3 rounded ml-2 inline-block" style="background-color: #1e3a5f; color: #93c5fd;">{{t .Lang "nav.files"}}</a>
                     <a :href="(document.body.dataset.panelPrefix || '') + '/databases/' + site.id" class="text-sm py-1.5 px-3 rounded ml-2 inline-block" style="background-color: #1e3a5f; color: #93c5fd;">{{t .Lang "nav.databases"}}</a>

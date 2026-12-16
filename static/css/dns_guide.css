@@ -1,0 +1,40 @@
+.dns-layout { max-width:42rem }
+.dns-layout > * { min-width:0 }
+.dns-layout .dns-top { display:flow-root; padding-bottom:0; border-bottom:0; border-radius:.75rem .75rem 0 0 }
+.dns-layout .dns-bottom { padding-top:1rem; border-top:0; border-radius:0 0 .75rem .75rem }
+.dns-layout aside { padding:1rem; border-radius:0; background:#172233 }
+.dns-dialog { margin:auto; width:min(42rem,94vw); max-height:88vh; color:inherit }
+.dns-dialog::backdrop { background:#030712b8 }
+.dns-guide { overflow-wrap:anywhere; line-height:1.55 }
+.dns-layout .dns-body:not(.dns-open) { display:none }
+.dns-section { margin-top:1rem; padding-top:1rem; border-top:1px solid #374151 }
+.dns-section > * + * { margin-top:.5rem }
+.dns-guide h4 { color:#f3f4f6; font-weight:600 }
+.dns-guide small,.dns-note { color:#abb8cc; font-size:.8rem }
+.dns-guide small { flex:none }
+.dns-guide summary,.dns-guide button:not(.btn-secondary) { color:#93c5fd; cursor:pointer; text-align:left }
+.dns-guide summary:hover,.dns-guide button:hover { color:white }
+.dns-guide .dns-warning { color:#fcd38c; font-size:.8rem; margin-top:.5rem }
+.dns-flow,.dns-table { background:#111b2c; padding:.8rem; border-radius:.6rem; border:1px solid #314055 }
+.dns-flow { color:#bfdbfe; text-align:center }
+.dns-table { overflow-x:auto }
+.dns-table table { width:100%; text-align:left; font-size:.82rem }
+.dns-table caption { text-align:left; font-weight:600; color:#e2e8f0; padding-bottom:.3rem }
+.dns-table th,.dns-table td { padding:.55rem .3rem; white-space:nowrap }
+.dns-table th { color:#abb8cc; font-weight:500 }
+.dns-table td { border-top:1px solid #334155 }
+.dns-table td:nth-child(2) { white-space:normal; min-width:4rem }
+.dns-table button { font-family:monospace; white-space:inherit; overflow-wrap:anywhere }
+@media (max-width:540px) {
+    .dns-table { margin-inline:-.75rem; padding:.5rem }
+    .dns-table table { font-size:.75rem }
+    .dns-table th,.dns-table td { padding:.5rem .2rem }
+    .dns-table td:nth-child(2) { min-width:3rem }
+}
+@media (min-width:1220px) {
+    .dns-layout { display:grid; max-width:85.5rem; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:1.5rem; grid-template-rows:auto 1fr }
+    .dns-layout aside { grid-area:1/2/3/3; align-self:start; position:sticky; top:0; max-height:calc(100dvh - 4rem); overflow:auto; border-radius:.75rem; padding:1.25rem }
+    .dns-layout .dns-body:not(.dns-open) { display:block }
+    .dns-layout .dns-toggle { display:none }
+    .dns-layout .dns-bottom { padding-top:0 }
+}

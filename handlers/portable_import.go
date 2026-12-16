@@ -22,7 +22,7 @@ func (h PortableImportHandler) List(c *gin.Context) {
 }
 
 func (h PortableImportHandler) AliasSuggestion(c *gin.Context) {
-	h.respond(c, gin.H{"alias": executor.PortableAliasSuggestion(c.Query("domain"))}, nil)
+	h.respond(c, gin.H{"alias": executor.SuggestDomainAlias(c.Query("domain"))}, nil)
 }
 
 func (h PortableImportHandler) Detail(c *gin.Context) {

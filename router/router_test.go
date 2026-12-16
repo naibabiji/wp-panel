@@ -2077,3 +2077,75 @@ func parseTemplates(t *testing.T) *template.Template {
 	t.Helper()
 	return template.Must(template.New("").Funcs(i18n.FuncMap()).ParseFS(os.DirFS(".."), "templates/*.html"))
 }
+
+func TestDNSGuidePages(t *testing.T) {
+	for _, page := range []string{"website_new.html", "website_detail.html"} {
+		html := string(renderPage(t, page, pageTemplates[page]))
+		for _, part := range []string{`x-data="dnsGuide()"`, "/test/assets/js/dns_guide.js", "/test/assets/css/dns_guide.css"} {
+			if strings.Count(html, part) != 1 {
+				t.Errorf("%s: expected one %s", page, part)
+			}
+		}
+		// Mixing the raw domain with state written by x-effect can leave
+		// Alpine's visibility guard stale after a typo is corrected.
+		if page == "website_new.html" && !strings.Contains(html, `x-show="pending || records.length || problem === 'failed'"`) {
+			t.Error("DNS reference visibility must follow preview state")
+		}
+		start := strings.Index(html, `class="dns-table"`)
+		if start < 0 {
+			t.Fatalf("%s: DNS table missing", page)
+		}
+		table, _, ok := strings.Cut(html[start:], "</table>")
+		if !ok || strings.Count(table, `<th scope="col">`) != 5 || strings.Count(table, "<td>") != 5 ||
+			strings.Count(table, "默认") != 2 || strings.Contains(table, "<details") {
+			t.Errorf("%s: expected a five-column DNS record with default routing and TTL", page)
+		}
+		if strings.Contains(html, "添加附加域名") != (page == "website_new.html") {
+			t.Errorf("%s: alias suggestion scope", page)
+		}
+	}
+}
+
+func TestDNSGuideUsesPanelIPv4Only(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not available")
+	}
+	source, err := os.ReadFile("../static/js/dns_guide.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(source) + `
+const assert = require('node:assert/strict');
+const t = key => key;
+const window = {location: null};
+const api = async (_, {body}) => ({data: {
+    records: [], suggestion: '', target: body.target,
+    candidates: ['8.8.8.8']
+}});
+(async () => {
+    for (const [url, ip, privateIP] of [
+        ['https://192.168.42.123:8443/panel', '192.168.42.123', true],
+        ['https://1.1.1.1:8443/', '1.1.1.1', false],
+        ['https://panel.example.com/', '', false],
+        ['https://[2001:db8::1]/', '', false]
+    ]) {
+        window.location = new URL(url);
+        const guide = dnsGuide();
+        await guide.load('example.com', [], false, 0);
+        assert.equal(guide.address, ip);
+        assert.equal(guide.privateIP, privateIP);
+        guide.manual = true;
+        for (const edit of ['9.9.9.9', '']) {
+            guide.address = edit;
+            await guide.load('example.org', [], false, 0);
+            assert.equal(guide.target, edit);
+            assert.equal(guide.address, edit);
+        }
+    }
+})().catch(error => {console.error(error);process.exitCode = 1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("DNS guide IPv4 selection: %v\n%s", err, out)
+	}
+}

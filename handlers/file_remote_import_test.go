@@ -37,6 +37,7 @@ func TestIsBlockedRemoteImportIP(t *testing.T) {
 		{"192.168.1.1", true},
 		{"169.254.169.254", true},
 		{"100.64.1.1", true},
+		{"198.51.100.1", false}, // Only the stricter public address check excludes documentation ranges.
 		{"8.8.8.8", false},
 		{"2001:4860:4860::8888", false},
 	}

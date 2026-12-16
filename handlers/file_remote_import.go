@@ -8,7 +8,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -447,33 +446,6 @@ func validateRemoteImportHost(ctx context.Context, host, lang string) error {
 		}
 	}
 	return nil
-}
-
-func isBlockedRemoteImportIP(ip net.IP) bool {
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return true
-	}
-	addr = addr.Unmap()
-	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
-		addr.IsMulticast() || addr.IsUnspecified() {
-		return true
-	}
-	blocked := []string{
-		"100.64.0.0/10",
-		"169.254.0.0/16",
-		"0.0.0.0/8",
-		"::/128",
-		"fc00::/7",
-		"fe80::/10",
-	}
-	for _, cidr := range blocked {
-		prefix := netip.MustParsePrefix(cidr)
-		if prefix.Contains(addr) {
-			return true
-		}
-	}
-	return false
 }
 
 func remoteImportFilename(u *url.URL) string {

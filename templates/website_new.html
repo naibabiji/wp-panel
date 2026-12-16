@@ -1,9 +1,10 @@
 {{template "base" .}}
 {{define "websites_new_content"}}
+{{template "dns_assets" .}}
 <div x-data="createWebsite()" x-init="init()">
     <h2 class="text-xl font-bold text-white mb-6">{{t .Lang "website.create_title"}}</h2>
-    <div class="card max-w-2xl">
-        <form @submit.prevent="submit">
+    <form class="dns-layout" @submit.prevent="submit">
+        <div class="card dns-top">
             <div class="mb-4">
                 <label class="label">{{t .Lang "website.site_type"}}</label>
                 <div class="flex flex-wrap gap-4 mt-1">
@@ -30,6 +31,9 @@
                 <label class="label">{{t .Lang "website.aliases_one_per_line"}}</label>
                 <textarea x-model="aliases" class="input-field" rows="3" placeholder="www.example.com"></textarea>
             </div>
+        </div>
+        <aside class="card">{{template "dns_guide" .}}</aside>
+        <div class="card dns-bottom">
             <div class="mb-4">
                 <label class="label">{{t .Lang "website.database_password"}}</label>
                 <div class="flex space-x-2">
@@ -107,8 +111,8 @@
                 <span x-show="!loading">{{t .Lang "website.create_site"}}</span>
                 <span x-show="loading">{{t .Lang "website.creating_site"}}</span>
             </button>
-        </form>
-    </div>
+        </div>
+    </form>
 </div>
 
 <script>

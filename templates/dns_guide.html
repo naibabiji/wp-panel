@@ -1,0 +1,108 @@
+{{define "dns_guide"}}
+{{$new := eq .ContentTemplate "websites_new_content"}}
+<section class="dns-guide text-sm text-gray-300" x-data="dnsGuide()"
+    {{if $new}}x-effect="preview(domain, aliases)"{{else}}x-effect="preview(site.domain, site.aliases || '')"{{end}}>
+    <header class="flex items-center justify-between">
+        <h3 class="font-semibold text-white flex items-center gap-2">
+            <svg class="text-blue-400" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>
+            {{t .Lang "dns.title"}}
+        </h3>
+        {{if $new}}<button type="button" class="dns-toggle" @click="expanded = !expanded" :aria-expanded="expanded" x-text="expanded ? '{{t .Lang "dns.hide"}}' : '{{t .Lang "dns.show"}}'"></button>
+        {{else}}<button type="button" @click="$el.closest('dialog').close()" aria-label="{{t .Lang "dns.close"}}" class="text-xl">&times;</button>{{end}}
+    </header>
+    <p class="dns-warning" role="status" x-show="problem" x-text="problem && messages[problem]"></p>
+    <p class="dns-warning" x-show="duplicate">{{t .Lang "dns.duplicate"}}</p>
+    <div class="dns-body" :class="expanded && 'dns-open'">
+        {{if $new}}
+        <div x-show="!domain.trim()" class="dns-section">
+            <p>{{t .Lang "dns.intro"}}</p>
+            <div class="dns-flow">{{t .Lang "dns.flow"}}</div>
+        </div>
+        {{end}}
+        <div class="dns-section" x-show="records.length">
+            <h4>{{t .Lang "dns.addresses"}}</h4>
+            <template x-for="(item, index) in records" :key="item.domain">
+                <div class="flex items-center justify-between gap-2">
+                    <strong class="text-blue-300" x-text="item.domain"></strong>
+                    <small x-text="index ? '{{t .Lang "dns.alias"}}' : '{{t .Lang "website.main_domain"}}'"></small>
+                </div>
+            </template>
+            <p class="dns-note">{{t .Lang "dns.access"}}</p>
+            {{if $new}}
+            <button type="button" x-show="suggestion" @click="aliases = [aliases.trimEnd(), suggestion].filter(Boolean).join('\n')" x-text="'+ {{t .Lang "dns.add"}} ' + suggestion"></button>
+            {{end}}
+        </div>
+        <div class="dns-section" {{if $new}}x-show="pending || records.length || problem === 'failed'"{{end}}>
+            <h4>{{t .Lang "dns.reference"}}</h4>
+            <p>{{t .Lang "dns.instructions"}}</p>
+            <label class="block">{{t .Lang "dns.ip"}}
+                <input class="input-field mt-1" autocomplete="off" :value="address" placeholder="{{t .Lang "dns.placeholder"}}"
+                    @keydown.enter.prevent @input="manual = true; address = $event.target.value; target = ''; preview({{if $new}}domain, aliases{{else}}site.domain, site.aliases || ''{{end}}, true)">
+            </label>
+            <p class="dns-warning" x-show="privateIP">{{t .Lang "dns.private_ip"}}</p>
+            <p class="dns-note" x-show="!address && !pending">{{t .Lang "dns.find"}}</p>
+            <p class="dns-warning" x-show="address && !target && !pending && records.length">{{t .Lang "dns.invalid_ip"}}</p>
+            <template x-for="group in groups" :key="group.zone">
+                <div>
+                    <p x-show="!group.zone" class="dns-warning">{{t .Lang "dns.unknown"}}</p>
+                    <div x-show="group.zone" class="dns-table">
+                        <table>
+                            <caption x-text="group.zone"></caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{{t .Lang "dns.type"}}</th>
+                                    <th scope="col">{{t .Lang "dns.host"}}</th>
+                                    <th scope="col">{{t .Lang "dns.value"}}</th>
+                                    <th scope="col">{{t .Lang "dns.line"}}</th>
+                                    <th scope="col">TTL</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="row in group.rows" :key="row.domain">
+                                    <tr :title="row.domain">
+                                        <td>A</td>
+                                        <td><button type="button" title="{{t .Lang "dns.copy"}}" @click="copy(row.host)"><span x-text="row.host"></span>{{template "dns_copy_icon"}}</button></td>
+                                        <td><button type="button" title="{{t .Lang "dns.copy"}}" :disabled="!target" @click="copy(target)"><span x-text="target || '—'"></span><span x-show="target">{{template "dns_copy_icon"}}</span></button></td>
+                                        <td>{{t .Lang "dns.default"}}</td>
+                                        <td>{{t .Lang "dns.default"}}</td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </template>
+            <p class="dns-note">{{t .Lang "dns.defaults"}}</p>
+            <p class="dns-warning">{{t .Lang "dns.migration"}}</p>
+        </div>
+        <div class="dns-section" x-show="records.length">
+            {{if $new}}<p x-show="sslEnabled">{{t .Lang "dns.ssl"}}</p><p x-show="!sslEnabled">{{t .Lang "dns.http"}}</p>{{end}}
+            <button type="button" class="btn-secondary" :disabled="checking || pending" @click="check()" x-text="checking ? '{{t .Lang "dns.checking"}}' : '{{t .Lang "dns.check"}}'"></button>
+            <div aria-live="polite" x-show="checkedAt">
+                <small>{{t .Lang "dns.time"}} <span x-text="checkedAt"></span></small>
+                <template x-for="item in records" :key="item.domain">
+                    <div class="mt-2">
+                        <b x-text="item.domain"></b>
+                        <p :class="item.status === 'matched' ? 'text-green-400' : 'dns-warning'" x-text="item.status && messages[item.status]"></p>
+                        <code x-text="(item.addresses || []).join(', ')"></code>
+                    </div>
+                </template>
+                <p class="dns-note">{{t .Lang "dns.cdn"}}</p>
+            </div>
+        </div>
+        <div class="dns-section">
+            <h4>{{t .Lang "dns.faq"}}</h4>
+            <details><summary>{{t .Lang "dns.where"}}</summary>{{t .Lang "dns.where_text"}}</details>
+            <details><summary>{{t .Lang "dns.what"}}</summary>{{t .Lang "dns.what_text"}}</details>
+            <details><summary>{{t .Lang "dns.existing"}}</summary>{{t .Lang "dns.existing_text"}}</details>
+            <details><summary>{{t .Lang "dns.why"}}</summary>{{t .Lang "dns.why_text"}}</details>
+            <details><summary>{{t .Lang "dns.cloud"}}</summary>{{t .Lang "dns.cloud_text"}}</details>
+        </div>
+    </div>
+</section>
+{{end}}
+{{define "dns_assets"}}
+<link rel="stylesheet" href="{{.AssetPrefix}}/css/dns_guide.css?v={{.AssetVersion}}">
+<script src="{{.AssetPrefix}}/js/dns_guide.js?v={{.AssetVersion}}"></script>
+{{end}}
+{{define "dns_copy_icon"}}<svg aria-hidden="true" width="13" height="13" style="display:inline; margin-left:4px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></svg>{{end}}
