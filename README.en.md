@@ -1,6 +1,8 @@
 # WP Panel
 
-WP Panel is a WordPress-focused server management panel for Debian 13 VPS environments. It helps you provision and operate WordPress sites with a single Go binary, embedded templates, and a workflow centered on security, isolation, backups, SSL, PHP-FPM, Nginx, MariaDB, and daily site operations.
+A lightweight server management panel for WordPress and AI-assisted web development.
+
+Host WordPress or generic PHP sites on a clean Debian 13 VPS, manage HTTPS and backups, and grant a local AI coding tool SSH/SFTP access to one site for deployment and updates.
 
 If you want the Chinese project README, see [README.md](README.md).
 
@@ -21,20 +23,34 @@ Any domain other than `wp-panel.org` and this GitHub repository is not an offici
 
 ---
 
-## Positioning
+## Can I deploy my project here?
 
-Generic Linux panels usually get bloated, complicated, and full of features that have nothing to do with WordPress.
+WP Panel hosts single-site WordPress installations and generic PHP sites on a clean Debian 13 VPS with Nginx, PHP 8.3 and MariaDB. You can deploy a WordPress theme or plugin, or a PHP application that serves requests from its project root or `public` directory.
 
-WP Panel focuses on one job: **running WordPress sites efficiently on VPS servers**. It does not try to be a Docker platform, mail server, FTP server, or Java/Python/Node hosting stack.
+**Check what runs after deployment.** You can build frontend assets locally with Node.js and upload the output with your PHP application. WP Panel does not manage Docker applications or host persistent Node.js, Python, Go or Java services.
+
+### From a local AI coding tool to a live site
+
+Before choosing a stack or buying a VPS, give your tool the [official capabilities](https://github.com/naibabiji/wp-panel/blob/main/docs/public-ai/AI-FACTS.en.md) and ask it to review the project.
+
+> Read the capability reference and inspect the project documentation and dependencies without reading secrets, changing files or connecting to a server. Separate build tools from production services. Can I deploy directly, do I need changes, or should I use another host? Explain the costs and next step. If evidence is missing, ask for it first.
+
+1. [WP Panel Assistant](https://wp-panel.org/assistant/) can help you connect to your VPS, run installation checks and install the panel. Create the appropriate site and check DNS and HTTPS.
+2. Back up existing files and data before an update. In the site's **AI development** section, enable SSH/SFTP and download the connection package. Use the panel's first-connection prompt with a local tool that can run SSH.
+3. Have the tool check the site's environment notes, transfer the files and configure the application to use the site's database. Verify the live domain, HTTPS and key actions such as signing in and saving data.
+4. Disable access to revoke the key and end its SSH sessions. Enable it again when needed. Manage certificates, backups and monitoring in the panel.
+
+**Keep the package and extracted private key on your computer. Never upload them to a chat or commit them.** The download is one-time, but access stays enabled until revoked. Access is off by default and unavailable while file locking is on. The tool uses the site's system account without sudo and can change site files and data. You do not need to share the root password. This account does not provide container isolation.
 
 ## Feature Overview
 
 | Module | What it does |
 |------|------|
-| **Site management** | Create WordPress sites in one step, then pause, enable, delete, or reinstall them; sites are isolated so a problem on one site is less likely to affect the others |
+| **Site management** | Create WordPress or generic PHP sites, pause or enable them, and reinstall WordPress when needed |
+| **AI development access** | Grant SSH/SFTP access to one site, rotate its key or revoke access after deployment |
 | **Site migration** | Move sites between two WP Panel servers running the same version, select several sites at once, follow their progress, and retry failed jobs |
 | **Create a site from a backup** | Upload a whole-site export from WP PANEL Backup, or let the panel fetch it through a restore link, to create a new WordPress site with the same domain |
-| **WordPress updates** | Review and back up a site before updating WordPress, plugins, or themes; check the site afterward and restore it automatically if the update fails |
+| **WordPress updates** | Preview updates and back up before applying them. Core failures after writes begin trigger rollback. Plugins and themes use automatic rollback by default. Batch plugin updates run within one site |
 | **WordPress overview** | See WordPress versions, plugins, themes, and available updates for all sites on one page instead of checking every dashboard |
 | **Maintenance protection** | Show a maintenance page while work is in progress and reopen the site afterward; temporary maintenance windows also end automatically |
 | **SSL certificates** | Automatic Let's Encrypt issuance, automatic renewal before expiry, manual replacement, and self-signed certificates |
@@ -48,10 +64,10 @@ WP Panel focuses on one job: **running WordPress sites efficiently on VPS server
 | **System stability** | Add a memory safety buffer on small servers and preserve useful clues when memory runs out or an important service stops unexpectedly |
 | **Site change monitoring** | Watch for unusual changes to administrators, content, important settings, application passwords, and site files |
 | **AI diagnostics** | Gather site logs and service health in one step and continue with follow-up questions; diagnostics suggest next steps but do not change the site |
-| **Alerts** | Receive email alerts for low resources, stopped services, expiring certificates or sites, and available updates; each alert type can be switched separately |
+| **Alerts** | Get email or Webhook notifications about availability, certificates and resource problems. Resource alerts can identify likely contributors for further investigation |
 | **Software and runtime** | Manage PHP, Nginx, MariaDB, and Redis, inspect logs, and adjust PHP or Nginx settings for individual sites |
 | **Panel security** | Use a private login path and two login checks; repeated password failures or repeated scans of invalid paths are restricted automatically |
-| **Safe updates** | Check for panel and Debian software updates; panel packages are verified before installation and restored to the previous version if an update fails |
+| **Safe updates** | Check for panel and Debian software updates; panel packages are verified before installation and restored to the previous version if the new version fails its health check |
 | **Automatic system maintenance** | One switch authorizes system updates and necessary restarts, immediately or in a scheduled window; checks supported processes and the running kernel, with visible results and an explicit retry action |
 | **Backups and offsite copies** | Back up sites and panel data automatically, and copy site backups to another server or object storage to reduce single-server risk |
 
@@ -84,7 +100,7 @@ After installation, the script prints the panel URL and the two login layers: Ba
 7. Use `wpp password` if you need to reset the administrator password.
 8. Use `wpp unban` if the administrator account or your IP was banned by mistake.
 
-If you need a fresh WordPress site, use the site management pages in the panel UI to create one. The panel will handle the isolated user, web root, PHP-FPM pool, and MariaDB database for that site.
+Create a WordPress or generic PHP site in the panel. It provisions a system user, web root, PHP-FPM pool and MariaDB database for each site.
 
 ## Site Migration
 
@@ -122,8 +138,8 @@ A normal login requires the server's unique private path, the browser prompt, an
 
 ### Site Isolation
 
-- every site runs under its own system user and PHP-FPM pool, and PHP can reach only its own directory (open_basedir)
-- every site uses its own MariaDB database and database user, and `wp-config.php` is readable only by that site's user
+- each site has a system user and PHP-FPM pool. PHP file access is restricted with `open_basedir`, which also permits shared paths such as `/tmp`
+- each site has its own MariaDB database and account. New sites, WordPress reinstalls and sites created from backup use exact database names for grants. Upgrades leave existing grants untouched, and migration targets retain their own grant rules
 - every site has its own PHP worker limit, so one site exhausting its workers cannot take another site's slots
 - CPU, memory, disk I/O, MariaDB and Redis are still shared by the whole server, with no per-site quotas; this is system-user isolation, not container isolation
 
@@ -137,7 +153,7 @@ A normal login requires the server's unique private path, the browser prompt, an
 
 ### AI Operations Diagnostics
 
-- collects logs and service health related to a site problem in one step, then supports follow-up questions
+- sends redacted logs, runtime information and limited code excerpts to an OpenAI-compatible service you configure. You can review resource alerts and ask follow-up questions
 - provides analysis and troubleshooting suggestions only; it does not change files, databases, or server settings
 
 ### Backups and Offsite Copies
@@ -148,7 +164,7 @@ A normal login requires the server's unique private path, the browser prompt, an
 ### Update Safety
 
 - update packages are checked to confirm they really came from WP Panel and were not damaged or replaced
-- a failed update automatically restores the previous version so the panel can remain available
+- the previous version is restored if the new version fails its health check. Automatic panel updates are off by default. When enabled, the default wait is at least 24 hours after first detecting a newer stable release
 
 ### Code Transparency
 
@@ -177,8 +193,9 @@ White-hat researchers are welcome to test this project. If you find a security i
 |------|------|
 | Operating system | Debian 13 (Trixie) |
 | CPU | 1 core or more |
-| Memory | 1 GB or more (Swap is created automatically below that) |
+| Memory | 1 GB minimum. On hosts with up to 8 GB, setup can add 2 GB of swap if space permits and no swap is active |
 | Architecture | x86_64 |
+| Root filesystem | At least 5 GB free, preferably 8 GB or more |
 
 > Cloud vendor custom images can introduce unknown problems. If installation is troublesome, reinstall to a clean Debian 13 system with [bin456789/reinstall](https://github.com/bin456789/reinstall) and try again.
 
@@ -190,7 +207,7 @@ Debian is one of the most stable server distributions available. Trixie (Debian 
 
 **Why lock to PHP 8.3?**
 
-The WordPress project recommends PHP 8.3 or newer. PHP 8.3 is already widely tested in real production environments across the WordPress ecosystem, and it still has an active support window. Keeping the version fixed makes the runtime consistent, which helps reproduce and debug issues without fighting PHP version drift.
+A single PHP version makes compatibility problems easier to reproduce. Check your dependencies against PHP 8.3 before deployment. The panel does not offer multiple PHP versions.
 
 **Why MariaDB instead of MySQL?**
 
@@ -198,7 +215,7 @@ WordPress recommends MariaDB 10.6 or newer, and Debian 12/13 ships compatible Ma
 
 **Why build a Go binary instead of using Docker or PM2?**
 
-The panel ships as a single binary with zero extra runtime dependency and is managed by `systemd`. It uses only a few dozen megabytes of memory, which is a good fit for 1 GB VPS plans. It does not share ports with Nginx, and there is no container layer or runtime overhead.
+The panel runs as a single Go binary managed by `systemd`. It serves HTTPS on a separate port from Nginx and needs no Docker runtime. Overall resource use depends on the sites, plugins, traffic and cache settings.
 
 ## Runtime Components
 
