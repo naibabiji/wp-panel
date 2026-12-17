@@ -684,11 +684,11 @@ func (s *SiteMigrationPairingService) RemoteDeleteTargetTask(ctx context.Context
 	return nil
 }
 
-func (s *SiteMigrationPairingService) RemoteDeleteSourceTask(ctx context.Context, peerID, taskID string) error {
+func (s *SiteMigrationPairingService) RemoteDeleteSourceTask(ctx context.Context, peerID, taskID, failure string) error {
 	var response struct {
 		Success bool `json:"success"`
 	}
-	err := s.remoteMigrationAction(ctx, peerID, "/api/site-migration/v1/source/delete-task", map[string]string{"peer_id": peerID, "migration_site_id": taskID}, &response)
+	err := s.remoteMigrationAction(ctx, peerID, "/api/site-migration/v1/source/delete-task?failure="+url.QueryEscape(targetFailureCode(failure)), map[string]string{"peer_id": peerID, "migration_site_id": taskID}, &response)
 	if err != nil || !response.Success {
 		return ErrSiteMigrationPairRejected
 	}

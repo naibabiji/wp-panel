@@ -1242,9 +1242,14 @@ fi
 # ============================================================
 log_info "创建目录结构..."
 
+# Site users must be able to traverse new shared parents even with umask 077.
+# Leave existing directories and their access policies alone during repair.
+for parent in /www /www/wwwroot /www/wwwlogs; do
+    if [[ ! -e "$parent" ]]; then
+        mkdir -m 0711 -- "$parent"
+    fi
+done
 mkdir -p "$INSTALL_DIR"/{backups,packages,logs,certs}
-mkdir -p /www/wwwroot
-mkdir -p /www/wwwlogs
 mkdir -p /www/server/certificates
 chmod 700 "$INSTALL_DIR"
 

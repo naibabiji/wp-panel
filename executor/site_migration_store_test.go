@@ -255,3 +255,42 @@ func TestSiteMigrationStoreReleaseMarksInterruptedTargetActivationRetryable(t *t
 		t.Fatalf("status=%q stage=%q code=%q owner=%q expires=%v", status, stage, code, owner, expires.Valid)
 	}
 }
+
+func TestSiteMigrationHeartbeatDuringCompletedTargetCleanup(t *testing.T) {
+	store, _ := newSiteMigrationStoreTest(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if _, err := store.db.Exec("UPDATE site_migration_batches SET direction='target',status='active'"); err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.claimNext(ctx, "worker_0000000001", now, time.Minute)
+	if err != nil || job == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, err := store.db.Exec("UPDATE site_migration_sites SET status='completed',stage='completed',finished_at=? WHERE id=?", now, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("heartbeat", func(t *testing.T) {
+		if err := store.heartbeat(ctx, job.ID, job.LeaseOwner, now.Add(20*time.Second), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		after, err := getSiteMigrationSite(ctx, store.db, job.ID)
+		if err != nil || after.LeaseExpiresAt != job.LeaseExpiresAt {
+			t.Fatalf("completed lease changed: %+v %v", after, err)
+		}
+		if err := store.heartbeat(ctx, job.ID, "worker_0000000002", now, time.Minute); !errors.Is(err, errSiteMigrationNotClaimed) {
+			t.Fatalf("wrong owner: %v", err)
+		}
+	})
+	if err := store.releaseClaim(ctx, job.ID, job.LeaseOwner, nil, now.Add(21*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	control := &SiteMigrationControlService{db: store.db}
+	processor := siteMigrationStageProcessor{cleanup: control}
+	if err := processor.HandleFailure(ctx, job, errSiteMigrationNotClaimed); err != nil {
+		t.Fatal(err)
+	}
+	if got := control.FailureNotices(); len(got) != 0 {
+		t.Fatalf("false failure after completion: %+v", got)
+	}
+}

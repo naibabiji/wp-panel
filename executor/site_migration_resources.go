@@ -43,6 +43,9 @@ type siteMigrationTargetResourceOps interface {
 type productionSiteMigrationTargetResourceOps struct{ cfg *config.Config }
 
 func (o productionSiteMigrationTargetResourceOps) EnsureAvailable(plan siteMigrationTargetPlan) error {
+	if err := ensureMigrationParents(o.cfg.Paths.WWWRoot, o.cfg.Paths.WWWLogs); err != nil {
+		return err
+	}
 	return ensureCreateSiteResourcesAvailable(plan.SystemUser, plan.WebRoot, plan.LogDir, plan.DBName, plan.DBUser, plan.PHPPoolPath, plan.NginxConfPath, plan.NginxEnabledPath, plan.PHPSockPath)
 }
 func (o productionSiteMigrationTargetResourceOps) CreateUser(name string) error {

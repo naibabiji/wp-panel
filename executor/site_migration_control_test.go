@@ -217,6 +217,9 @@ func TestSiteMigrationActivatedTargetFailureIsRetainedAndDeleteKeepsWebsite(t *t
 	if err := processor.HandleFailure(context.Background(), &siteMigrationSite{ID: taskID}, errors.New("cron reload failed")); err != nil {
 		t.Fatal(err)
 	}
+	if notices := control.FailureNotices(); len(notices) != 1 || notices[0].Code != "activate" {
+		t.Fatalf("missing runtime sync failure notice: %+v", notices)
+	}
 	var websites, tasks int
 	_ = planner.db.QueryRow(`SELECT COUNT(*) FROM websites WHERE id=?`, siteID).Scan(&websites)
 	_ = planner.db.QueryRow(`SELECT COUNT(*) FROM site_migration_sites WHERE id=? AND status='failed_retryable' AND stage='activation_runtime_sync'`, taskID).Scan(&tasks)

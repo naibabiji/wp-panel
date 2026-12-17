@@ -92,7 +92,7 @@ func newSiteMigrationStageProcessor(db *sql.DB, cfg *config.Config, pairing *Sit
 	return &siteMigrationStageProcessor{db: db, source: source, remote: remote, transfer: transfer, settings: settings, resources: resources, publisher: publisher, cutover: cutover, coordinator: pairing, now: time.Now, cleanup: cleanup}, nil
 }
 
-func (p *siteMigrationStageProcessor) HandleFailure(ctx context.Context, job *siteMigrationSite, _ error) error {
+func (p *siteMigrationStageProcessor) HandleFailure(ctx context.Context, job *siteMigrationSite, cause error) error {
 	if p.cleanup == nil || job == nil {
 		return errors.New("site migration failure cleanup unavailable")
 	}
@@ -100,11 +100,19 @@ func (p *siteMigrationStageProcessor) HandleFailure(ctx context.Context, job *si
 	if err != nil {
 		return err
 	}
+	// A late worker error must not override a committed target activation.
+	if scope.Direction == "target" && scope.Status == "completed" && scope.Stage == "completed" {
+		return nil
+	}
+	code := migrationFailureCode(scope, cause)
 	if scope.Direction == "source" {
-		return p.cleanup.deleteSourceTask(ctx, job.ID, true)
+		err := p.cleanup.deleteSourceTask(ctx, job.ID, true)
+		p.cleanup.rememberFailure(scope, code, err == nil)
+		return err
 	}
 	// Activation has already made this an ordinary website. Keep the retryable
 	// task so ResumeActivation can finish runtime synchronization.
+	p.cleanup.rememberFailure(scope, code, false)
 	if scope.TargetActivated {
 		return nil
 	}
@@ -112,7 +120,9 @@ func (p *siteMigrationStageProcessor) HandleFailure(ctx context.Context, job *si
 		return err
 	}
 	if p.cleanup.pairing != nil {
-		_ = p.cleanup.pairing.RemoteDeleteSourceTask(context.Background(), scope.PeerID, job.ID)
+		if err := p.cleanup.pairing.RemoteDeleteSourceTask(context.Background(), scope.PeerID, job.ID, code); err != nil {
+			log.Printf("网站搬家失败通知未送达 task=%s: %v", job.ID, err)
+		}
 	}
 	return nil
 }

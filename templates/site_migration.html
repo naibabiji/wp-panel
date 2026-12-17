@@ -9,6 +9,9 @@
         <a href="/{{.RandomSuffix}}/websites" class="btn-secondary">{{t .Lang "website.back_to_list"}}</a>
     </div>
 
+    <template x-for="failure in failures" :key="failure">
+        <div role="alert" class="p-4 rounded-lg text-sm border bg-red-900/30 border-red-800 text-red-300" x-text="failure"></div>
+    </template>
     <div x-show="message" class="p-4 rounded-lg text-sm border" :class="failed ? 'bg-red-900/30 border-red-800 text-red-300' : 'bg-green-900/30 border-green-800 text-green-300'" x-text="message"></div>
 
 	<div x-show="visibleTasks().length > 0" class="card border border-blue-900/60">
@@ -80,7 +83,7 @@
 <script>
 function siteMigrationPairing() {
     return {
-		role: 'source', showPairing: false, packageText: '', peers: [], sites: [], tasks: [], transferSamples: {}, selectedPeer: '', selectedSiteIDs: [], startBatchID: '', preflightResult: null, estimateResult: null, preflightKey: '', busy: false, message: '', failed: false, pollTimer: null,
+		role: 'source', showPairing: false, packageText: '', peers: [], sites: [], tasks: [], failures: [], transferSamples: {}, selectedPeer: '', selectedSiteIDs: [], startBatchID: '', preflightResult: null, estimateResult: null, preflightKey: '', busy: false, message: '', failed: false, pollTimer: null,
 		startPolling() {
 			this.loadPeers();
 			this.pollTimer = window.setInterval(() => this.refreshTasks(), 3000);
@@ -90,17 +93,19 @@ function siteMigrationPairing() {
 			try {
 				const [peerResult, siteResult, taskResult] = await Promise.all([api('/site-migration/peers'), api('/websites'), api('/site-migration/tasks')]);
 				this.peers = peerResult.peers || []; this.sites = siteResult.data || [];
-				this.setTasks(taskResult.tasks || []);
+				this.setTasks(taskResult.tasks || [], taskResult.failures || []);
 				if (!this.pairedPeers().some(peer => peer.id === this.selectedPeer)) this.selectedPeer = this.pairedPeers().length ? this.pairedPeers()[0].id : '';
 				return true;
 			} catch (_) { return false; }
         },
 		async refreshTasks() {
 			if (this.busy) return;
-			try { const result = await api('/site-migration/tasks'); this.setTasks(result.tasks || []); }
+			try { const result = await api('/site-migration/tasks'); this.setTasks(result.tasks || [], result.failures || []); }
 			catch (_) {}
 		},
-		setTasks(tasks) {
+		setTasks(tasks, failures = []) {
+            this.failures = failures;
+            if (failures.length && this.message === t('site_migration.started')) this.message = '';
 			const now = Date.now(), nextSamples = {};
 			for (const task of tasks) {
 				const bytes = Number(task.transfer_received_bytes || 0), previous = this.transferSamples[task.id];

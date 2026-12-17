@@ -10,21 +10,21 @@ import (
 )
 
 type siteMigrationTaskCleanupScope struct {
-	ID, BatchID, PeerID, Direction, Domain, Status, Stage string
-	SourceSiteID, TargetSiteID                            sql.NullInt64
-	HasMaintenance, HasRuntimeResources, TargetActivated  bool
+	ID, BatchID, PeerID, Direction, Domain, Status, Stage, ErrorCode string
+	SourceSiteID, TargetSiteID                                       sql.NullInt64
+	HasMaintenance, HasRuntimeResources, TargetActivated             bool
 }
 
 func (s *SiteMigrationControlService) loadTaskCleanupScope(ctx context.Context, taskID string) (siteMigrationTaskCleanupScope, error) {
 	var scope siteMigrationTaskCleanupScope
 	var maintenance, runtimeResources int
-	err := s.db.QueryRowContext(ctx, `SELECT ms.id,ms.batch_id,mb.peer_id,mb.direction,ms.source_domain,ms.status,ms.stage,
+	err := s.db.QueryRowContext(ctx, `SELECT ms.id,ms.batch_id,mb.peer_id,mb.direction,ms.source_domain,ms.status,ms.stage,COALESCE(ms.error_code,''),
 		ms.source_site_id,ms.target_site_id,
 		EXISTS(SELECT 1 FROM site_migration_resources r WHERE r.migration_site_id=ms.id AND r.resource_type='source_maintenance_config' AND r.status='created'),
 		EXISTS(SELECT 1 FROM site_migration_resources r WHERE r.migration_site_id=ms.id AND r.resource_type NOT IN ('target_staging_root','target_manifest','database_identity','site_identity') AND r.status IN ('created','published','remove_failed')),
 		EXISTS(SELECT 1 FROM site_migration_locks ml WHERE ml.migration_site_id=ms.id AND ml.direction='target' AND ml.status='released')
 		FROM site_migration_sites ms JOIN site_migration_batches mb ON mb.id=ms.batch_id
-		WHERE ms.id=?`, taskID).Scan(&scope.ID, &scope.BatchID, &scope.PeerID, &scope.Direction, &scope.Domain, &scope.Status, &scope.Stage,
+		WHERE ms.id=?`, taskID).Scan(&scope.ID, &scope.BatchID, &scope.PeerID, &scope.Direction, &scope.Domain, &scope.Status, &scope.Stage, &scope.ErrorCode,
 		&scope.SourceSiteID, &scope.TargetSiteID, &maintenance, &runtimeResources, &scope.TargetActivated)
 	if err != nil || !validSiteMigrationID(scope.ID) || !validSiteMigrationID(scope.BatchID) || !validSiteMigrationID(scope.PeerID) {
 		return siteMigrationTaskCleanupScope{}, errors.New("site migration task unavailable")
@@ -92,8 +92,17 @@ func (s *SiteMigrationControlService) DeleteTargetTask(ctx context.Context, task
 	return s.deleteTargetTask(ctx, scope)
 }
 
-func (s *SiteMigrationControlService) DeleteSourceTask(ctx context.Context, taskID string) error {
-	return s.deleteSourceTask(ctx, taskID, false)
+func (s *SiteMigrationControlService) DeleteSourceTask(ctx context.Context, taskID, failure string) error {
+	if failure == "" {
+		return s.deleteSourceTask(ctx, taskID, false)
+	}
+	scope, err := s.loadTaskCleanupScope(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	err = s.deleteSourceTask(ctx, taskID, false)
+	s.rememberFailure(scope, targetFailureCode(failure), err == nil)
+	return err
 }
 
 func (s *SiteMigrationControlService) deleteSourceTask(ctx context.Context, taskID string, notifyTarget bool) error {

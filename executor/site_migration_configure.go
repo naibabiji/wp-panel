@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"database/sql"
@@ -152,7 +153,10 @@ func (o productionSiteMigrationTargetConfigureOps) Health(ctx context.Context, s
 			return err
 		}
 	}
-	return runMigrationLocalHTTPHealth(ctx, spec.Domain, spec.Aliases, identity.SSLEnabled)
+	if err := runMigrationLocalHTTPHealth(ctx, spec.Domain, spec.Aliases, identity.SSLEnabled); err != nil {
+		return &migrationFailure{"http", err}
+	}
+	return nil
 }
 
 func (p *SiteMigrationTargetPublisher) ConfigureAndHealth(ctx context.Context, migrationSiteID string, ops siteMigrationTargetConfigureOps) error {
@@ -472,11 +476,20 @@ func copyMigrationRegularFile(source, target string, mode os.FileMode) error {
 
 func runMigrationWordPressHealth(ctx context.Context, spec siteMigrationPublishSpec) error {
 	allowedHosts, _ := json.Marshal(append([]string{spec.Domain}, spec.Aliases...))
-	code := `$wp_panel_result=['ok'=>false];try{define('WP_USE_THEMES',false);define('DISABLE_WP_CRON',true);require ` + strconv.Quote(filepath.Join(spec.WebRoot, "wp-load.php")) + `;global $wpdb;$tables=[$wpdb->options,$wpdb->posts,$wpdb->users];foreach($tables as $table){$wpdb->get_var("SELECT 1 FROM {$table} LIMIT 1");if($wpdb->last_error){throw new Exception('core_table_unavailable');}}$allowed=json_decode(` + strconv.Quote(string(allowedHosts)) + `,true);$home=get_option('home');$siteurl=get_option('siteurl');foreach([$home,$siteurl] as $url){$host=strtolower((string)parse_url($url,PHP_URL_HOST));if(!$host||!in_array($host,$allowed,true)){throw new Exception('site_url_mismatch');}}$wp_panel_result=['ok'=>true];}catch(Throwable $e){$wp_panel_result=['ok'=>false,'error'=>'wordpress_bootstrap_failed'];}echo json_encode($wp_panel_result);exit($wp_panel_result['ok']?0:1);`
+	code := `$wp_panel_result=['ok'=>false];try{define('WP_USE_THEMES',false);define('DISABLE_WP_CRON',true);$loader=` + strconv.Quote(filepath.Join(spec.WebRoot, "wp-load.php")) + `;if(!is_readable($loader)||!is_readable(dirname($loader).'/wp-config.php')){throw new Exception('wp_files');}require $loader;global $wpdb;$tables=[$wpdb->options,$wpdb->posts,$wpdb->users];foreach($tables as $table){$wpdb->get_var("SELECT 1 FROM {$table} LIMIT 1");if($wpdb->last_error){throw new Exception('core_table_unavailable');}}$allowed=json_decode(` + strconv.Quote(string(allowedHosts)) + `,true);$home=get_option('home');$siteurl=get_option('siteurl');foreach([$home,$siteurl] as $url){$host=strtolower((string)parse_url($url,PHP_URL_HOST));if(!$host||!in_array($host,$allowed,true)){throw new Exception('site_url_mismatch');}}$wp_panel_result=['ok'=>true];}catch(Throwable $e){$wp_panel_result=['ok'=>false,'error'=>in_array($e->getMessage(),['wp_files','core_table_unavailable','site_url_mismatch'],true)?$e->getMessage():'wordpress_bootstrap_failed'];}echo json_encode($wp_panel_result);exit($wp_panel_result['ok']?0:1);`
 	cmd := exec.CommandContext(ctx, "runuser", "-u", spec.SystemUser, "--", "php", "-r", code)
 	output, err := cmd.Output()
 	if err != nil || !strings.Contains(string(output), `"ok":true`) {
-		return errors.New("WordPress migration health failed")
+		code := "wordpress"
+		switch {
+		case bytes.HasSuffix(output, []byte(`"error":"core_table_unavailable"}`)):
+			code = "wp_tables"
+		case bytes.HasSuffix(output, []byte(`"error":"site_url_mismatch"}`)):
+			code = "wp_url"
+		case bytes.HasSuffix(output, []byte(`"error":"wp_files"}`)):
+			code = "wp_files"
+		}
+		return &migrationFailure{code, errors.New("WordPress migration health failed: " + code)}
 	}
 	return nil
 }

@@ -49,6 +49,14 @@ func TestSiteMigrationPairingBidirectionalPinnedTLS(t *testing.T) {
 	serviceB, _ := NewSiteMigrationPairingService(dbB, "1.2.3", certBPath)
 
 	serverA := newPairingTLSServer(t, certA, func(mux *http.ServeMux) {
+		mux.HandleFunc("/api/site-migration/v1/source/delete-task", func(w http.ResponseWriter, r *http.Request) {
+			var req map[string]string
+			if json.NewDecoder(r.Body).Decode(&req) != nil || serviceA.AuthorizePeer(r.Context(), req["peer_id"], bearerValue(r)) != nil || r.URL.Query().Get("failure") != "parent_root" || req["migration_site_id"] != "migration_0000001" {
+				http.Error(w, "invalid notification", 400)
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true}`))
+		})
 		mux.HandleFunc("/api/site-migration/v1/pair/challenge", func(w http.ResponseWriter, r *http.Request) {
 			var req SiteMigrationChallengeRequest
 			if json.NewDecoder(r.Body).Decode(&req) != nil || serviceA.VerifyChallenge(r.Context(), req.PeerID, bearerValue(r), req) != nil {
@@ -103,6 +111,9 @@ func TestSiteMigrationPairingBidirectionalPinnedTLS(t *testing.T) {
 	}
 	assertPairedCredentials(t, dbA, pkg.PeerID)
 	assertPairedCredentials(t, dbB, pkg.PeerID)
+	if err := serviceB.RemoteDeleteSourceTask(context.Background(), pkg.PeerID, "migration_0000001", "parent_root"); err != nil {
+		t.Fatal(err)
+	}
 	preflight, err := serviceA.RemotePreflight(context.Background(), pkg.PeerID, []string{"exists.example", "new.example"})
 	if err != nil || len(preflight.Conflicts) != 1 || preflight.Conflicts[0].Domain != "exists.example" {
 		t.Fatalf("RemotePreflight()=%+v err=%v", preflight, err)

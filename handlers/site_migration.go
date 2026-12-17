@@ -103,7 +103,7 @@ func (h *SiteMigrationHandler) MachineDeleteSourceTask(c *gin.Context) {
 	}
 	if h.Control == nil || h.Service == nil || h.Service.AuthorizePeer(c.Request.Context(), req.PeerID, bearerFromMigrationRequest(c)) != nil ||
 		h.Control.AuthorizeMachineTask(c.Request.Context(), req.PeerID, req.MigrationSiteID, "source") != nil ||
-		h.Control.DeleteSourceTask(c.Request.Context(), req.MigrationSiteID) != nil {
+		h.Control.DeleteSourceTask(c.Request.Context(), req.MigrationSiteID, c.Query("failure")) != nil {
 		siteMigrationError(c, http.StatusUnauthorized, "common.operation_failed")
 		return
 	}
@@ -188,6 +188,9 @@ func (h *SiteMigrationHandler) Start(c *gin.Context) {
 	if err != nil {
 		siteMigrationBrowserOperationError(c, http.StatusBadRequest, err)
 		return
+	}
+	if h.Control != nil && result != nil {
+		h.Control.BeginNoticeBatch(result.BatchID)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "batch": result})
 }
@@ -290,6 +293,9 @@ func (h *SiteMigrationHandler) MachineCreateTargetBatch(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
+	if h.Control != nil && result != nil {
+		h.Control.BeginNoticeBatch(result.BatchID)
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "batch": result})
 }
 
@@ -595,7 +601,17 @@ func (h *SiteMigrationHandler) ListTasks(c *gin.Context) {
 		siteMigrationError(c, http.StatusInternalServerError, "common.operation_failed")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "tasks": tasks})
+	var failures []string
+	for _, notice := range h.Control.FailureNotices() {
+		key := "site_migration.failure_" + notice.Code
+		message := notice.Domain + " · " + i18n.TE(c.Request, "site_migration.failure_title") + " · " + i18n.TE(c.Request, key)
+		if notice.SourceCleaned {
+			message += " " + i18n.TE(c.Request, "site_migration.failure_cleaned")
+		}
+		failures = append(failures, message)
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "tasks": tasks, "failures": failures})
 }
 
 func (h *SiteMigrationHandler) RevokePeer(c *gin.Context) {

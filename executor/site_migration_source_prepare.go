@@ -311,7 +311,7 @@ func (s *SiteMigrationSourcePreparationService) Prepare(ctx context.Context, pee
 				continue
 			}
 			if err := step.run(); err != nil {
-				return SiteMigrationRuntimeSettings{}, s.prepareFailed(migrationSiteID, err)
+				return SiteMigrationRuntimeSettings{}, s.prepareFailed(migrationSiteID, &migrationFailure{"source_" + step.name, err})
 			}
 		}
 	}

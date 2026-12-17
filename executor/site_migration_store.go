@@ -195,7 +195,24 @@ func (s *siteMigrationStore) heartbeat(ctx context.Context, id, owner string, no
 		return err
 	}
 	changed, err := result.RowsAffected()
-	if err != nil || changed != 1 {
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		// Activation commits before staging cleanup. The same worker still
+		// owns the claim, but a completed target needs no further renewal.
+		var completed bool
+		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM site_migration_sites s JOIN site_migration_batches b ON b.id=s.batch_id
+			WHERE s.id=? AND s.lease_owner=? AND b.direction='target'
+			AND s.status='completed' AND s.stage='completed'
+		)`, id, owner).Scan(&completed)
+		if err != nil {
+			return err
+		}
+		if completed {
+			return nil
+		}
 		return errSiteMigrationNotClaimed
 	}
 	return nil
