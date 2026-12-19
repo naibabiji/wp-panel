@@ -229,3 +229,28 @@ func assertTestFile(t *testing.T, path, want string) {
 		t.Fatalf("%s = %q, want %q", path, got, want)
 	}
 }
+
+func TestInstallMemoryPreflight(t *testing.T) {
+	script := readInstallScript(t, installScriptPath)
+	start := requiredIndex(t, script, "total_mem_kb=$(awk")
+	end := requiredIndex(t, script, "root_available_kb=$(df")
+	// Run just the memory check, independent of the test host's RAM and OS.
+	check := "preflight_item() { echo \"$1\"; }\n" +
+		strings.Replace(script[start:end], "/proc/meminfo", "/dev/stdin", 1)
+	for _, tc := range []struct {
+		kib  int
+		want string
+	}{
+		{900*1024 - 1, "FAIL"},
+		{900 * 1024, "WARN"},
+		{961 * 1024, "WARN"},
+		{2048*1024 - 1, "WARN"},
+		{2048 * 1024, "PASS"},
+	} {
+		cmd := exec.Command("bash", "-c", check)
+		cmd.Stdin = strings.NewReader(fmt.Sprintf("MemTotal: %d kB\n", tc.kib))
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != tc.want {
+			t.Errorf("MemTotal %d KiB: got %q, %v; want %s", tc.kib, out, err, tc.want)
+		}
+	}
+}

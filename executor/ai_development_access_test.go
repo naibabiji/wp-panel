@@ -431,6 +431,7 @@ func TestAIDevelopmentCapabilitiesDescribePanelWorkflowsAndLimits(t *testing.T) 
 	for _, required := range []string{
 		"capability directory, not a live status report",
 		"Capabilities schema version: 2",
+		"WordPress setup finishes before publication",
 		"Generated at: 2026-09-15T01:02:03Z",
 		"test build and cannot be compared",
 		"Nginx Custom Configuration",

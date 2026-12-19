@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/naibabiji/wp-panel/config"
 	"github.com/naibabiji/wp-panel/database"
+	"github.com/naibabiji/wp-panel/models"
 )
 
 const siteProvisioningPlanTTL = 10 * time.Minute
@@ -68,6 +69,8 @@ func SiteProvisioningPublicErrorMessage(err error) string {
 		return "当前已有网站创建任务正在执行，请稍后重试"
 	case "migration_locked":
 		return "该域名正受网站搬家任务保护，请稍后重试"
+	case "wp_admin_email_required":
+		return siteProvisioningEmailHint
 	case "wordpress_package_unavailable":
 		return "WordPress 安装包不可用，请先在面板准备安装包"
 	case "rollback_required":
@@ -355,8 +358,19 @@ type SiteProvisioningResponse struct {
 	OperationID    string   `json:"operation_id,omitempty"`
 }
 
-func siteProvisioningOptionsDigest() string {
-	sum := sha256.Sum256([]byte(`site_type=wordpress|ssl=false|expires_at=|clean_defaults=false|remove_unused_themes=false|install_themes=|install_plugins=`))
+const siteProvisioningEmailHint = "请先在面板「告警通知 → SMTP 邮件配置」填写有效的管理员通知邮箱（最多 100 个字符），再执行 dry-run"
+const siteProvisioningLoginHint = "请到面板「数据库管理 → 选择对应站点 → 修改管理员信息」设置 WordPress 管理员密码后登录。"
+
+func siteProvisioningEmail() (string, error) {
+	email := WPInstallDefaultEmail()
+	if !validWPInstallEmail(email) {
+		return "", siteProvisioningError("wp_admin_email_required", siteProvisioningEmailHint)
+	}
+	return email, nil
+}
+
+func siteProvisioningOptionsDigest(email string) string {
+	sum := sha256.Sum256([]byte(`site_type=wordpress|ssl=false|expires_at=|clean_defaults=false|remove_unused_themes=false|install_themes=|install_plugins=|wp_admin_email=` + email))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -366,14 +380,14 @@ func siteProvisioningResourcesHash(resources siteProvisioningResources) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func makeSiteProvisioningPayload(domain string, aliases []string, resources siteProvisioningResources, panelVersion string, generated, expires time.Time) siteProvisioningPlanPayload {
+func makeSiteProvisioningPayload(domain string, aliases []string, resources siteProvisioningResources, panelVersion, email string, generated, expires time.Time) siteProvisioningPlanPayload {
 	return siteProvisioningPlanPayload{
 		CapabilityID: "server-ai.site-provisioning", Action: "create", Domain: domain, Aliases: aliases,
-		SiteType: "wordpress", SSLEnabled: false, ExpiresAt: "", OptionsDigest: siteProvisioningOptionsDigest(),
+		SiteType: "wordpress", SSLEnabled: false, ExpiresAt: "", OptionsDigest: siteProvisioningOptionsDigest(email),
 		ResourceName:  resources.SiteName,
 		ResourcesHash: siteProvisioningResourcesHash(resources), PanelVersion: panelVersion, ManifestSHA256: aiPanelManifestPayloadSHA256,
 		GeneratedAt: generated.UTC().Format(time.RFC3339Nano), ExpiresPlanAt: expires.UTC().Format(time.RFC3339Nano),
-		SideEffects: "create one basic WordPress HTTP site and managed runtime resources",
+		SideEffects: "create one installed WordPress HTTP site with a random administrator and managed runtime resources",
 	}
 }
 
@@ -443,13 +457,17 @@ func PrepareSiteProvisioningPlan(ctx context.Context, domain string, aliases []s
 	if err != nil {
 		return SiteProvisioningResponse{}, err
 	}
+	email, err := siteProvisioningEmail()
+	if err != nil {
+		return SiteProvisioningResponse{}, err
+	}
 	now := time.Now().UTC()
-	payload := makeSiteProvisioningPayload(domain, aliases, resources, panelVersion, now, now.Add(siteProvisioningPlanTTL))
+	payload := makeSiteProvisioningPayload(domain, aliases, resources, panelVersion, email, now, now.Add(siteProvisioningPlanTTL))
 	digest := digestSiteProvisioningPlan(payload)
 	if err := writeSiteProvisioningPlan(digest, siteProvisioningPlanFile{Payload: payload, PlanDigest: digest}); err != nil {
 		return SiteProvisioningResponse{}, siteProvisioningError("create_failed", "保存操作计划失败")
 	}
-	return SiteProvisioningResponse{OK: true, Action: "create", Mode: "dry_run", Domain: domain, Aliases: aliases, PlanDigest: digest, ExpiresAt: payload.ExpiresPlanAt, PanelVersion: panelVersion, ManifestSHA256: payload.ManifestSHA256}, nil
+	return SiteProvisioningResponse{OK: true, Action: "create", Mode: "dry_run", Warnings: []string{"WordPress 将使用面板管理员通知邮箱，账号和密码随机生成。" + siteProvisioningLoginHint}, Domain: domain, Aliases: aliases, PlanDigest: digest, ExpiresAt: payload.ExpiresPlanAt, PanelVersion: panelVersion, ManifestSHA256: payload.ManifestSHA256}, nil
 }
 
 func validateSiteProvisioningPlanFile(file siteProvisioningPlanFile, digest, panelVersion string) error {
@@ -503,13 +521,25 @@ func ExecuteSiteProvisioningPlan(ctx context.Context, digest, panelVersion strin
 	if siteProvisioningResourcesHash(resources) != file.Payload.ResourcesHash {
 		return SiteProvisioningResponse{}, siteProvisioningError("plan_stale", "网站资源条件已变化，请重新执行 dry-run")
 	}
+	email, err := siteProvisioningEmail()
+	if err != nil {
+		return SiteProvisioningResponse{}, err
+	}
+	if siteProvisioningOptionsDigest(email) != file.Payload.OptionsDigest {
+		return SiteProvisioningResponse{}, siteProvisioningError("plan_stale", "管理员通知邮箱已变化，请重新执行 dry-run")
+	}
+	// Generate only for execution. Neither the plan nor its response carries the login.
+	install := models.WPInstallOptions{Email: email, Username: "wp_" + generatePassword(12), Password: generatePassword(24)}
+	if err := ValidateWPInstall(install); err != nil {
+		return SiteProvisioningResponse{}, siteProvisioningError("create_failed", "WordPress 安装参数无效")
+	}
 	file.Consumed = true
 	file.ConsumedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	file.OperationID = uuid.NewString()
 	if err := writeSiteProvisioningPlan(digest, file); err != nil {
 		return SiteProvisioningResponse{}, siteProvisioningError("create_failed", "确认操作计划失败")
 	}
-	payload := &CreateSitePayload{Domain: file.Payload.Domain, Aliases: file.Payload.Aliases, InternalSiteName: file.Payload.ResourceName, SiteType: "wordpress", SSLEnabled: false}
+	payload := &CreateSitePayload{WPInstall: install, Domain: file.Payload.Domain, Aliases: file.Payload.Aliases, InternalSiteName: file.Payload.ResourceName, SiteType: "wordpress", SSLEnabled: false}
 	recordOperationLog("create_site", payload.Domain, "started", "服务器级 AI 建站已开始")
 	result := executeSiteProvisioningCore(&Task{Type: TaskCreateSite, Payload: payload})
 	if !result.Success {
@@ -532,7 +562,7 @@ func ExecuteSiteProvisioningPlan(ctx context.Context, digest, panelVersion strin
 			siteID = value
 		}
 	}
-	return SiteProvisioningResponse{OK: true, Action: "create", Mode: "execute", Domain: payload.Domain, Aliases: payload.Aliases, SiteID: siteID, Status: "active", SSLEnabled: false, PlanDigest: digest, PanelVersion: panelVersion, ManifestSHA256: aiPanelManifestPayloadSHA256, Consumed: true, OperationID: file.OperationID}, nil
+	return SiteProvisioningResponse{OK: true, Action: "create", Mode: "execute", Warnings: []string{"WordPress 已安装。" + siteProvisioningLoginHint}, Domain: payload.Domain, Aliases: payload.Aliases, SiteID: siteID, Status: "active", SSLEnabled: false, PlanDigest: digest, PanelVersion: panelVersion, ManifestSHA256: aiPanelManifestPayloadSHA256, Consumed: true, OperationID: file.OperationID}, nil
 }
 
 func equalStringSlices(a, b []string) bool {

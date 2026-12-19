@@ -155,12 +155,12 @@ run_preflight_checks() {
     total_mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || true)
     if [[ "$total_mem_kb" =~ ^[0-9]+$ ]]; then
         total_mem_mb=$((total_mem_kb / 1024))
-        if [[ $total_mem_mb -lt 1024 ]]; then
-            preflight_item FAIL "内存 / Memory" "${total_mem_mb} MB，小于最低 1 GB / below the 1 GB minimum" "请更换至少 1 GB 内存的服务器 / use a server with at least 1 GB RAM"
+        if [[ $total_mem_mb -lt 900 ]]; then
+            preflight_item FAIL "内存 / Memory" "${total_mem_mb} MiB，低于最低要求 900 MiB / below the 900 MiB minimum" "请使用系统可识别至少 900 MiB 物理内存的服务器 / use a server with at least 900 MiB of OS-visible RAM"
         elif [[ $total_mem_mb -lt 2048 ]]; then
-            preflight_item WARN "内存 / Memory" "${total_mem_mb} MB，安装可能需要 Swap / installation may need Swap"
+            preflight_item WARN "内存 / Memory" "${total_mem_mb} MiB，安装可能需要 Swap / installation may need Swap"
         else
-            preflight_item PASS "内存 / Memory" "${total_mem_mb} MB"
+            preflight_item PASS "内存 / Memory" "${total_mem_mb} MiB"
         fi
     else
         preflight_item FAIL "内存 / Memory" "无法读取 /proc/meminfo / cannot read /proc/meminfo" "请确认运行环境提供标准 Linux 内存信息 / use an environment exposing standard Linux memory information"

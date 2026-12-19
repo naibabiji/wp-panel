@@ -66,18 +66,28 @@ type Website struct {
 	UpdatedAt                   time.Time        `json:"updated_at"`
 }
 
+type WPInstallOptions struct {
+	Language           string `json:"language"`
+	Title              string `json:"title"`
+	Username           string `json:"username"`
+	Password           string `json:"password"`
+	Email              string `json:"email"`
+	DiscourageIndexing bool   `json:"discourage_indexing"`
+}
+
 type CreateWebsiteRequest struct {
-	Domain             string   `json:"domain" binding:"required"`
-	Aliases            []string `json:"aliases"`
-	SSLEnabled         bool     `json:"ssl_enabled"`
-	DBPassword         string   `json:"db_password"`
-	ExpiresAt          string   `json:"expires_at"`
-	SiteType           string   `json:"site_type"`
-	DocumentRootSubdir string   `json:"document_root_subdir"`
-	CleanDefaults      bool     `json:"clean_defaults"`
-	RemoveUnusedThemes bool     `json:"remove_unused_themes"`
-	InstallThemes      []string `json:"install_themes"`
-	InstallPlugins     []string `json:"install_plugins"`
+	WPInstall          WPInstallOptions `json:"wp_install"`
+	Domain             string           `json:"domain" binding:"required"`
+	Aliases            []string         `json:"aliases"`
+	SSLEnabled         bool             `json:"ssl_enabled"`
+	DBPassword         string           `json:"db_password"`
+	ExpiresAt          string           `json:"expires_at"`
+	SiteType           string           `json:"site_type"`
+	DocumentRootSubdir string           `json:"document_root_subdir"`
+	CleanDefaults      bool             `json:"clean_defaults"`
+	RemoveUnusedThemes bool             `json:"remove_unused_themes"`
+	InstallThemes      []string         `json:"install_themes"`
+	InstallPlugins     []string         `json:"install_plugins"`
 }
 
 type UpdateWebsiteStatusRequest struct {

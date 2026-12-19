@@ -48,6 +48,9 @@ $wp_panel_email=$wp_panel_input['email']??$wp_panel_user->user_email;if(!is_stri
 $wp_panel_existing=email_exists($wp_panel_email);if($wp_panel_existing&&((int)$wp_panel_existing!==$wp_panel_id)){$wp_panel_send(false,[],'email_exists');exit(1);}
 $wp_panel_display=$wp_panel_input['display_name']??$wp_panel_user->display_name;if(!is_string($wp_panel_display)||trim($wp_panel_display)===''||mb_strlen($wp_panel_display)>250){$wp_panel_send(false,[],'invalid_display_name');exit(1);}
 $wp_panel_password=$wp_panel_input['password']??'';if(!is_string($wp_panel_password)||($wp_panel_password!==''&&strlen($wp_panel_password)<8)||strlen($wp_panel_password)>4096){$wp_panel_send(false,[],'invalid_password');exit(1);}
+// Match the slashed POST password used by wp_signon, including for read-back.
+$wp_panel_password=wp_slash($wp_panel_password);
+if(strlen($wp_panel_password)>4096){$wp_panel_send(false,[],'invalid_password');exit(1);}
 $wp_panel_sync_nicename=!empty($wp_panel_input['sync_nicename']);$wp_panel_sync_admin_email=!empty($wp_panel_input['sync_admin_email']);$wp_panel_destroy_sessions=!empty($wp_panel_input['destroy_sessions']);
 $wp_panel_transactional_tables=[$wpdb->users,$wpdb->usermeta,$wpdb->options];foreach($wp_panel_transactional_tables as $wp_panel_table){$wp_panel_engine=$wpdb->get_var($wpdb->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s',DB_NAME,$wp_panel_table));if(!is_string($wp_panel_engine)||strtoupper($wp_panel_engine)!=='INNODB'){$wp_panel_send(false,[],'non_transactional_engine');exit(1);}}
 if($wp_panel_sync_nicename&&sanitize_title($wp_panel_new_login)===''){$wp_panel_send(false,[],'invalid_login');exit(1);}

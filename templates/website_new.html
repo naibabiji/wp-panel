@@ -3,6 +3,7 @@
 {{template "dns_assets" .}}
 <div x-data="createWebsite()" x-init="init()">
     <h2 class="text-xl font-bold text-white mb-6">{{t .Lang "website.create_title"}}</h2>
+    {{template "wp_install_result" .}}
     <form class="dns-layout" @submit.prevent="submit">
         <div class="card dns-top">
             <div class="mb-4">
@@ -64,6 +65,7 @@
 
             <div x-show="siteType === 'wordpress'" class="mb-6 p-4 bg-gray-800/50 rounded-lg border border-gray-700">
                 <h3 class="text-sm font-semibold text-gray-300 mb-3">{{t .Lang "website.wp_install_options"}}</h3>
+                <fieldset :disabled="siteType !== 'wordpress' || loading">{{template "wp_install_fields" .}}</fieldset>
 
                 <label class="flex items-center space-x-2 cursor-pointer mb-3">
                     <input type="checkbox" x-model="cleanDefaults" class="w-4 h-4 rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500">
@@ -118,6 +120,8 @@
 <script>
 function createWebsite() {
     return {
+        ...wpInstallState(),
+        get wpDomain() { return this.domain.trim(); },
         domain: '',
         aliases: '',
         dbPassword: '',
@@ -158,7 +162,9 @@ function createWebsite() {
         },
         async confirmSSLPreflight(body) {
             if (!body.ssl_enabled) return true;
-            const resp = await api('/websites/ssl-preflight', { method: 'POST', body });
+            const resp = await api('/websites/ssl-preflight', {
+                method: 'POST', body: { domain: body.domain, aliases: body.aliases }
+            });
             const warnings = (resp.data && resp.data.warnings) || [];
             const hardWarnings = (resp.data && resp.data.hard_warnings) || [];
             if (hardWarnings.length > 0) {
@@ -192,6 +198,7 @@ function createWebsite() {
                     body.document_root_subdir = this.documentRootSubdir;
                 }
                 if (this.siteType === 'wordpress') {
+                    body.wp_install = {...this.wp};
                     body.clean_defaults = this.cleanDefaults;
                     body.remove_unused_themes = this.removeUnusedThemes;
                     body.install_themes = this.installThemes;
@@ -208,7 +215,9 @@ function createWebsite() {
                     this.aliases = '';
                     this.dbPassword = '';
                     this.sslEnabled = false;
-                    if (!sslWarning) {
+                    if (body.wp_install) {
+                        this.showWPLogin(body.wp_install, resp.data.domain, resp.data);
+                    } else if (!sslWarning) {
                         setTimeout(() => { window.location.href = '/' + document.body.dataset.panelPrefix.replace('/', '') + '/websites'; }, 2000);
                     }
                 }

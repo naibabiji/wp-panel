@@ -502,6 +502,12 @@ func (h *WebsiteHandler) Create(c *gin.Context) {
 	if siteType != "php" {
 		siteType = "wordpress"
 	}
+	if siteType == "wordpress" {
+		if err := executor.ValidateWPInstall(req.WPInstall); err != nil {
+			c.JSON(http.StatusBadRequest, models.ErrorResponse(err.Error()))
+			return
+		}
+	}
 	documentRootSubdir, err := executor.NormalizeDocumentRootSubdir(siteType, req.DocumentRootSubdir)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(err.Error()))
@@ -519,6 +525,7 @@ func (h *WebsiteHandler) Create(c *gin.Context) {
 	}
 
 	payload := &executor.CreateSitePayload{
+		WPInstall:          req.WPInstall,
 		Domain:             req.Domain,
 		Aliases:            req.Aliases,
 		SSLEnabled:         req.SSLEnabled,
@@ -2820,9 +2827,10 @@ func (h *WebsiteHandler) ReinstallWordPress(c *gin.Context) {
 
 	var domain, webRoot, systemUser, dbName, dbUser, siteType string
 	var fileLockEnabled int
+	var sslEnabled bool
 	err = database.GetDB().QueryRow(
-		"SELECT domain, web_root, system_user, db_name, db_user, site_type, file_lock_enabled FROM websites WHERE id = ?", id,
-	).Scan(&domain, &webRoot, &systemUser, &dbName, &dbUser, &siteType, &fileLockEnabled)
+		"SELECT domain, web_root, system_user, db_name, db_user, site_type, file_lock_enabled,ssl_enabled FROM websites WHERE id = ?", id,
+	).Scan(&domain, &webRoot, &systemUser, &dbName, &dbUser, &siteType, &fileLockEnabled, &sslEnabled)
 	if err != nil {
 		c.JSON(http.StatusNotFound, models.ErrorResponse("网站不存在"))
 		return
@@ -2850,22 +2858,32 @@ func (h *WebsiteHandler) ReinstallWordPress(c *gin.Context) {
 	cfg := config.AppConfig
 
 	var req struct {
-		CleanDefaults      bool     `json:"clean_defaults"`
-		RemoveUnusedThemes bool     `json:"remove_unused_themes"`
-		InstallThemes      []string `json:"install_themes"`
-		InstallPlugins     []string `json:"install_plugins"`
+		WPInstall          models.WPInstallOptions `json:"wp_install"`
+		CleanDefaults      bool                    `json:"clean_defaults"`
+		RemoveUnusedThemes bool                    `json:"remove_unused_themes"`
+		InstallThemes      []string                `json:"install_themes"`
+		InstallPlugins     []string                `json:"install_plugins"`
 	}
-	c.ShouldBindJSON(&req)
-
-	if err := executor.ReinstallWordPress(c.Request.Context(), webRoot, dbName, dbUser, systemUser, cfg,
-		req.CleanDefaults, req.RemoveUnusedThemes, req.InstallThemes, req.InstallPlugins); err != nil {
+	if c.ShouldBindJSON(&req) != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误"))
+		return
+	}
+	if err := executor.ValidateWPInstall(req.WPInstall); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse(err.Error()))
+		return
+	}
+	language, err := executor.ReinstallWordPress(c.Request.Context(), webRoot, dbName, dbUser, systemUser, cfg, req.WPInstall,
+		req.CleanDefaults, req.RemoveUnusedThemes, req.InstallThemes, req.InstallPlugins)
+	if err != nil {
 		log.Printf("WordPress 重装失败 site=%d: %v", id, err)
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse(reinstallWordPressErrorMessage(err)))
 		return
 	}
 
 	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{
-		"message": "WordPress 已重装完成，数据库和文件均已恢复为全新状态",
+		"wp_language": language,
+		"ssl_enabled": sslEnabled,
+		"message":     "WordPress 已重装完成，数据库和文件均已恢复为全新状态",
 	}))
 }
 
@@ -2879,7 +2897,7 @@ func reinstallWordPressErrorMessage(err error) string {
 		stage = strings.TrimSpace(stage[:idx])
 	}
 	switch stage {
-	case "该网站已启用文件锁，请先关闭文件锁",
+	case "WordPress 安装环境检查失败", "设置临时目录权限失败", "WordPress 初始化或管理员验证失败", "该网站已启用文件锁，请先关闭文件锁",
 		"网站目录路径为空",
 		"网站目录路径校验失败",
 		"网站目录路径不在允许目录内",

@@ -197,6 +197,10 @@ func ensureCreateSiteResourcesAvailable(systemUser, webRoot, logDir, dbName, dbU
 }
 
 func executeCreateSite(task *Task) TaskResult {
+	// Queue history retains the payload after both success and failure.
+	if p, ok := task.Payload.(*CreateSitePayload); ok && p != nil {
+		defer func() { p.WPInstall = models.WPInstallOptions{}; p.DBPassword = "" }()
+	}
 	lock, err := acquireSiteCreationLock()
 	if err != nil {
 		return TaskResult{Success: false, Message: "当前已有网站创建任务正在执行，请稍后重试", ErrorCode: "site_create_busy", Diagnostic: err.Error()}
@@ -247,6 +251,11 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 
 	cfg := config.AppConfig
 	domain := strings.ToLower(strings.TrimSpace(payload.Domain))
+	if payload.SiteType != "php" {
+		if err := ValidateWPInstall(payload.WPInstall); err != nil {
+			return createSiteFailure(err.Error())
+		}
+	}
 	siteName := payload.InternalSiteName
 	if siteName == "" {
 		siteName = buildSiteName(domain)
@@ -364,6 +373,19 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 		rollback()
 		log.Printf("设置站点安全权限失败: %v", err)
 		return createSiteFailure("设置站点安全权限失败")
+	}
+
+	// Finish installation before the first public virtual host exists.
+	var wpLanguage string
+	if payload.SiteType != "php" {
+		in, err := wpInstallRunner(cfg.Paths.WWWRoot, webRoot, systemUser)
+		if err == nil {
+			wpLanguage, err = installWordPress(context.Background(), in, domain, false, payload.WPInstall)
+		}
+		if err != nil {
+			rollback()
+			return createSiteFailure("WordPress 初始化或管理员验证失败")
+		}
 	}
 
 	// Step 7: Generate Nginx + PHP-FPM configs
@@ -497,6 +519,14 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 	}
 
 	if payload.SiteType != "php" {
+		if sslEnabled == 1 {
+			prefix, err := ReadWPTablePrefix(webRoot)
+			url := "https://" + domain
+			if err != nil || UpdateWPSiteURLs(dbName, prefix, url, url, cfg) != nil {
+				rollback()
+				return createSiteFailure("WordPress HTTPS 地址设置失败")
+			}
+		}
 		if payload.CleanDefaults {
 			removeDefaultPlugins(webRoot)
 			log.Printf("已清理默认插件 site=%s", domain)
@@ -555,6 +585,7 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 			"system_user": systemUser,
 			"ssl_enabled": sslEnabled == 1,
 			"ssl_warning": sslWarning,
+			"wp_language": wpLanguage,
 		},
 	}
 }
@@ -1569,24 +1600,28 @@ func nilIfEmpty(s string) interface{} {
 	return s
 }
 
-func ReinstallWordPress(ctx context.Context, webRoot, dbName, dbUser, systemUser string, cfg *config.Config,
-	cleanDefaults, removeThemes bool, installThemes, installPlugins []string) error {
+func ReinstallWordPress(ctx context.Context, webRoot, dbName, dbUser, systemUser string, cfg *config.Config, install models.WPInstallOptions,
+	cleanDefaults, removeThemes bool, installThemes, installPlugins []string) (string, error) {
 	var siteID int64
-	var fileLockEnabled bool
-	if err := database.GetDB().QueryRowContext(ctx, `SELECT id,file_lock_enabled FROM websites WHERE web_root=? AND system_user=?`, webRoot, systemUser).Scan(&siteID, &fileLockEnabled); err != nil {
-		return fmt.Errorf("检查 AI 开发授权失败: %w", err)
+	if err := ValidateWPInstall(install); err != nil {
+		return "", err
+	}
+	var fileLockEnabled, ssl bool
+	var domain string
+	if err := database.GetDB().QueryRowContext(ctx, `SELECT id,file_lock_enabled,domain,ssl_enabled FROM websites WHERE web_root=? AND system_user=?`, webRoot, systemUser).Scan(&siteID, &fileLockEnabled, &domain, &ssl); err != nil {
+		return "", fmt.Errorf("检查 AI 开发授权失败: %w", err)
 	}
 	if fileLockEnabled {
-		return errors.New("该网站已启用文件锁，请先关闭文件锁")
+		return "", errors.New("该网站已启用文件锁，请先关闭文件锁")
 	}
 	if blocked, err := database.IsAIDevelopmentAccessBlocking(ctx, database.GetDB(), siteID); err != nil {
-		return fmt.Errorf("检查 AI 开发授权失败: %w", err)
+		return "", fmt.Errorf("检查 AI 开发授权失败: %w", err)
 	} else if blocked {
-		return errors.New("该网站已开启 AI 开发访问，请先关闭授权")
+		return "", errors.New("该网站已开启 AI 开发访问，请先关闭授权")
 	}
 	webRoot, err := managedSubpath(cfg.Paths.WWWRoot, webRoot, "网站目录")
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	tmpDir := "/tmp/wp_reinstall_" + dbName + "_" + generatePassword(8)
@@ -1595,34 +1630,47 @@ func ReinstallWordPress(ctx context.Context, webRoot, dbName, dbUser, systemUser
 	defer os.RemoveAll(tmpWebRoot)
 
 	if err := os.MkdirAll(tmpWebRoot, 0755); err != nil {
-		return fmt.Errorf("创建临时网站目录失败: %w", err)
+		return "", fmt.Errorf("创建临时网站目录失败: %w", err)
 	}
 	if err := deployWordPress(ctx, cfg, tmpWebRoot, tmpDir); err != nil {
-		return fmt.Errorf("WordPress 部署失败: %w", err)
-	}
-
-	if err := dropMariaDBDatabase(dbName, dbUser, cfg); err != nil {
-		return fmt.Errorf("删除旧数据库失败: %w", err)
+		return "", fmt.Errorf("WordPress 部署失败: %w", err)
 	}
 
 	dbPassword := generatePassword(24)
-	if err := createMariaDBDatabase(dbName, dbUser, dbPassword, cfg); err != nil {
-		return fmt.Errorf("重建数据库失败: %w", err)
-	}
-
 	if err := generateWPConfig(tmpWebRoot, filepath.Base(webRoot), dbName, dbUser, dbPassword); err != nil {
-		return fmt.Errorf("生成 wp-config.php 失败: %w", err)
+		return "", fmt.Errorf("生成 wp-config.php 失败: %w", err)
 	}
 
-	if _, err := executeCommand("chown", "-R", siteOwner(systemUser), tmpWebRoot); err != nil {
-		fmt.Fprintf(os.Stderr, "设置临时目录权限警告: %v\n", err)
+	if err := HardenSiteSensitivePermissions("", tmpWebRoot, systemUser); err != nil {
+		return "", fmt.Errorf("设置临时目录权限失败: %w", err)
+	}
+	in, err := wpInstallRunner(cfg.Paths.WWWRoot, tmpWebRoot, systemUser)
+	if err != nil {
+		return "", fmt.Errorf("WordPress 安装环境检查失败: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	if err := dropMariaDBDatabase(dbName, dbUser, cfg); err != nil {
+		return "", fmt.Errorf("删除旧数据库失败: %w", err)
+	}
+
+	if err := createMariaDBDatabase(dbName, dbUser, dbPassword, cfg); err != nil {
+		return "", fmt.Errorf("重建数据库失败: %w", err)
+	}
+
+	// Once the old database is gone, finish the bounded install even if the browser disconnects.
+	language, err := installWordPress(context.WithoutCancel(ctx), in, domain, ssl, install)
+	if err != nil {
+		return "", fmt.Errorf("WordPress 初始化或管理员验证失败: %w", err)
 	}
 
 	if err := os.RemoveAll(webRoot); err != nil {
-		return fmt.Errorf("清理旧网站目录失败: %w", err)
+		return "", fmt.Errorf("清理旧网站目录失败: %w", err)
 	}
 	if err := os.Rename(tmpWebRoot, webRoot); err != nil {
-		return fmt.Errorf("替换网站目录失败: %w", err)
+		return "", fmt.Errorf("替换网站目录失败: %w", err)
 	}
 	if err := HardenSiteSensitivePermissions(filepath.Base(webRoot), webRoot, systemUser); err != nil {
 		fmt.Fprintf(os.Stderr, "设置安全权限警告: %v\n", err)
@@ -1638,5 +1686,5 @@ func ReinstallWordPress(ctx context.Context, webRoot, dbName, dbUser, systemUser
 		installExtensions(webRoot, systemUser, installThemes, installPlugins)
 	}
 
-	return nil
+	return language, nil
 }

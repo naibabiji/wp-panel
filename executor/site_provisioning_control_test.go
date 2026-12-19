@@ -15,6 +15,13 @@ import (
 	"github.com/naibabiji/wp-panel/database"
 )
 
+func setProvisioningEmail(t *testing.T, email string) {
+	t.Helper()
+	if _, err := database.GetDB().Exec("UPDATE security_settings SET svalue=? WHERE skey='admin_email'", email); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSiteProvisioningNormalizesAliasesAndKeepsPlanInputStable(t *testing.T) {
 	aliases, err := normalizeSiteProvisioningAliases([]string{" WWW.Example.com ", "alias.example.com", "www.example.com", ""}, "example.com")
 	if err != nil {
@@ -30,7 +37,7 @@ func TestSiteProvisioningNormalizesAliasesAndKeepsPlanInputStable(t *testing.T) 
 
 func TestSiteProvisioningPlanDigestDoesNotContainPrivateResourceValues(t *testing.T) {
 	resources := siteProvisioningResources{SystemUser: "wp_example", DBName: "db_example", WebRoot: "/srv/private/example.com"}
-	payload := makeSiteProvisioningPayload("example.com", []string{"www.example.com"}, resources, "dev", nowForProvisioningTest(), nowForProvisioningTest().Add(siteProvisioningPlanTTL))
+	payload := makeSiteProvisioningPayload("example.com", []string{"www.example.com"}, resources, "dev", "owner@example.test", nowForProvisioningTest(), nowForProvisioningTest().Add(siteProvisioningPlanTTL))
 	data := strings.Join([]string{payload.Domain, strings.Join(payload.Aliases, ","), payload.ResourcesHash, payload.OptionsDigest}, "|")
 	if strings.Contains(data, "db_example") || strings.Contains(data, "/srv/private") {
 		t.Fatalf("plan payload contains private resource value: %s", data)
@@ -56,6 +63,7 @@ func TestSiteProvisioningLockIsCrossDescriptorAndFailClosed(t *testing.T) {
 
 func TestPrepareSiteProvisioningPlanChecksConflictsAndWritesOnlyPlan(t *testing.T) {
 	openTestDB(t)
+	setProvisioningEmail(t, "owner@example.test")
 	root, err := os.MkdirTemp("/tmp", "wpp-")
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +90,7 @@ func TestPrepareSiteProvisioningPlanChecksConflictsAndWritesOnlyPlan(t *testing.
 
 func TestExecuteSiteProvisioningPlanConsumesAndCallsCoreOnce(t *testing.T) {
 	openTestDB(t)
+	setProvisioningEmail(t, "owner@example.test")
 	root, err := os.MkdirTemp("/tmp", "wpp-")
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +237,7 @@ func TestSiteProvisioningAllocatesAlternateInternalNameAfterDomainRename(t *test
 
 func TestExecuteSiteProvisioningPlanConsumesConcurrentDigestOnce(t *testing.T) {
 	openTestDB(t)
+	setProvisioningEmail(t, "owner@example.test")
 	root, err := os.MkdirTemp("/tmp", "wpp-")
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +297,7 @@ func TestExecuteSiteProvisioningPlanConsumesConcurrentDigestOnce(t *testing.T) {
 func setupSiteProvisioningConflictTest(t *testing.T) string {
 	t.Helper()
 	openTestDB(t)
+	setProvisioningEmail(t, "owner@example.test")
 	root, err := os.MkdirTemp("/tmp", "wpp-")
 	if err != nil {
 		t.Fatal(err)
@@ -350,3 +361,73 @@ func TestSiteProvisioningWordPressPackageFailureUsesStablePublicCode(t *testing.
 }
 
 func nowForProvisioningTest() time.Time { return time.Now().UTC() }
+
+func TestSiteProvisioningEmailBindingAndPrivateLogin(t *testing.T) {
+	setupSiteProvisioningConflictTest(t)
+	ctx := context.Background()
+	const domain = "install.example.test"
+	const email = "owner+wp@example.test"
+	oldCore := executeSiteProvisioningCore
+	t.Cleanup(func() { executeSiteProvisioningCore = oldCore })
+	var username, password string
+	executeSiteProvisioningCore = func(task *Task) TaskResult {
+		o := task.Payload.(*CreateSitePayload).WPInstall
+		if err := ValidateWPInstall(o); err != nil || o.Email != email || len(o.Password) != 24 || !strings.HasPrefix(o.Username, "wp_") {
+			t.Fatal("invalid WordPress installation payload")
+		}
+		username, password = o.Username, o.Password
+		return TaskResult{Success: true, Data: map[string]interface{}{"id": int64(1), "private": o}}
+	}
+	for _, invalid := range []string{"", "bad@local", strings.Repeat("a", 95) + "@example.test"} {
+		setProvisioningEmail(t, invalid)
+		_, err := PrepareSiteProvisioningPlan(ctx, domain, nil, "dev")
+		if SiteProvisioningErrorCode(err) != "wp_admin_email_required" || !strings.Contains(SiteProvisioningPublicErrorMessage(err), "管理员通知邮箱") {
+			t.Fatal("missing email should prevent a plan and explain recovery")
+		}
+	}
+	setProvisioningEmail(t, "Owner <"+email+">")
+	plan, err := PrepareSiteProvisioningPlan(ctx, domain, nil, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Warnings) == 0 || !strings.Contains(plan.Warnings[0], "管理员通知邮箱") {
+		t.Fatal("missing dry-run notice")
+	}
+	for _, tc := range []struct{ email, code string }{{"", "wp_admin_email_required"}, {"new@example.test", "plan_stale"}} {
+		setProvisioningEmail(t, tc.email)
+		_, err = ExecuteSiteProvisioningPlan(ctx, plan.PlanDigest, "dev")
+		if SiteProvisioningErrorCode(err) != tc.code || username != "" {
+			t.Fatal("changed or missing email must block before provisioning")
+		}
+		file, err := readSiteProvisioningPlan(plan.PlanDigest)
+		if err != nil || file.Consumed {
+			t.Fatal("blocked execution consumed plan")
+		}
+	}
+	setProvisioningEmail(t, email)
+	result, err := ExecuteSiteProvisioningPlan(ctx, plan.PlanDigest, "dev")
+	if err != nil || !result.OK || password == "" || len(result.Warnings) == 0 || !strings.Contains(result.Warnings[0], "修改管理员信息") {
+		t.Fatal("missing install or password reset guidance")
+	}
+	path, err := siteProvisioningPlanPath(plan.PlanDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs string
+	if err := database.GetDB().QueryRow("SELECT group_concat(message) FROM operation_logs WHERE operation='create_site' AND target=?", domain).Scan(&logs); err != nil {
+		t.Fatal(err)
+	}
+	output, err := json.Marshal([]SiteProvisioningResponse{plan, result})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{email, username, password} {
+		if strings.Contains(string(file), private) || strings.Contains(string(output), private) || strings.Contains(logs, private) {
+			t.Fatal("private installation value exposed")
+		}
+	}
+}

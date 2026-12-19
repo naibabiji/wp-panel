@@ -41,6 +41,7 @@ func TestWPAdminManagerPHPSourceKeepsMutationGuardrails(t *testing.T) {
 		"ROLLBACK",
 		"COMMIT",
 		"WP_Session_Tokens::get_instance($wp_panel_id)->destroy_all()",
+		"$wp_panel_password=wp_slash($wp_panel_password)",
 		"wp_check_password($wp_panel_password",
 	}
 	for _, token := range required {

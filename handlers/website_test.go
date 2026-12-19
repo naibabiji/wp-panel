@@ -403,3 +403,34 @@ func TestCompanionUpdateError(t *testing.T) {
 		}
 	}
 }
+
+func TestWordPressCreationAndReinstallRequireInstallSettings(t *testing.T) {
+	old := database.DB
+	if err := database.Open(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close(); database.DB = old })
+	if err := database.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	result, err := database.GetDB().Exec(`INSERT INTO websites
+ (name,domain,status,site_type,system_user,web_root,log_dir,db_name,db_user,php_pool_path,nginx_conf_path)
+ VALUES ('demo','demo.example.test','active','wordpress','wp_demo','/www/demo','/logs/demo','db','u','/php/demo','/nginx/demo')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := result.LastInsertId()
+	r := gin.New()
+	h := &WebsiteHandler{}
+	r.POST("/websites", h.Create)
+	r.POST("/websites/:id/reinstall-wp", h.ReinstallWordPress)
+	for _, path := range []string{"/websites", "/websites/" + strconv.FormatInt(id, 10) + "/reinstall-wp"} {
+		for _, payload := range []string{`{"domain":"new.example.test"}`, `{"domain":"new.example.test","wp_install":{"username":"demo","password":"hidden","email":"test@example.test"}}`, `{"domain":`} {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(payload)))
+			if w.Code != 400 || strings.Contains(w.Body.String(), "hidden") {
+				t.Fatalf("%s returned %d %s", path, w.Code, w.Body.String())
+			}
+		}
+	}
+}

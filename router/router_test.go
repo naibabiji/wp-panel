@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/naibabiji/wp-panel/executor"
 	"github.com/naibabiji/wp-panel/i18n"
 )
 
@@ -2147,5 +2148,28 @@ const api = async (_, {body}) => ({data: {
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("DNS guide IPv4 selection: %v\n%s", err, out)
+	}
+}
+
+func TestWordPressInstallForms(t *testing.T) {
+	for _, page := range []string{"website_new.html", "websites.html"} {
+		data := testPageData(pageTemplates[page])
+		data["WPAdminEmail"] = "owner+wp@example.test"
+		data["WPInstallLanguages"] = executor.WPInstallLanguages
+		var out bytes.Buffer
+		if err := parseTemplates(t).ExecuteTemplate(&out, page, data); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "data-reinstall-hint") != (page == "websites.html") {
+			t.Errorf("%s: refresh hint should only appear after reinstall", page)
+		}
+		if page == "website_new.html" && !strings.Contains(out.String(), `body: { domain: body.domain, aliases: body.aliases }`) {
+			t.Error("SSL preflight must only send domain and aliases")
+		}
+		for _, part := range []string{`x-model="wp.language"`, `language: 'en_US'`, `<option value="en_US">English (United States)</option>`, `<option value="zh_CN">简体中文</option>`, `<option value="ja">日本語</option>`, `wpSaved.languageFallback`, `x-model="wp.username"`, `x-model="wp.password"`, `x-model.trim="wp.email"`, `x-model="wp.title"`, `x-model="wp.discourage_indexing"`, `crypto.getRandomValues`, `owner+wp@example.test`, `body.wp_install = {...this.wp}`, `this.showWPLogin(body.wp_install`, `@close="wpSaved = null`} {
+			if !strings.Contains(out.String(), part) {
+				t.Errorf("%s missing %s", page, part)
+			}
+		}
 	}
 }

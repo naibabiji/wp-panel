@@ -1921,13 +1921,19 @@ func SetupRouter(cfg *config.Config, tmplFS embed.FS, staticFS embed.FS, version
 		c.HTML(http.StatusOK, "dashboard.html", pageData(suffix, "dashboard", "dashboard_content", c))
 	})
 	protected.GET("/websites", func(c *gin.Context) {
-		c.HTML(http.StatusOK, "websites.html", pageData(suffix, "websites", "websites_content", c))
+		data := pageData(suffix, "websites", "websites_content", c)
+		data["WPAdminEmail"] = executor.WPInstallDefaultEmail()
+		data["WPInstallLanguages"] = executor.WPInstallLanguages
+		c.HTML(http.StatusOK, "websites.html", data)
 	})
 	protected.GET("/wordpress-overview", func(c *gin.Context) {
 		c.HTML(http.StatusOK, "wordpress_overview.html", pageData(suffix, "wordpress_overview", "wordpress_overview_content", c))
 	})
 	protected.GET("/websites/new", func(c *gin.Context) {
-		c.HTML(http.StatusOK, "website_new.html", pageData(suffix, "websites", "websites_new_content", c))
+		data := pageData(suffix, "websites", "websites_new_content", c)
+		data["WPAdminEmail"] = executor.WPInstallDefaultEmail()
+		data["WPInstallLanguages"] = executor.WPInstallLanguages
+		c.HTML(http.StatusOK, "website_new.html", data)
 	})
 	protected.GET("/websites/new/backup", func(c *gin.Context) {
 		c.HTML(http.StatusOK, "website_portable_import.html", pageData(suffix, "websites", "website_portable_import_content", c))

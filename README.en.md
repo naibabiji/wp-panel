@@ -193,7 +193,7 @@ White-hat researchers are welcome to test this project. If you find a security i
 |------|------|
 | Operating system | Debian 13 (Trixie) |
 | CPU | 1 core or more |
-| Memory | 1 GB minimum. On hosts with up to 8 GB, setup can add 2 GB of swap if space permits and no swap is active |
+| Memory | At least 900 MiB of OS-visible physical RAM, excluding swap. Setup warns below 2 GiB. On hosts with up to 8 GB, setup can add 2 GB of swap if space permits and no swap is active |
 | Architecture | x86_64 |
 | Root filesystem | At least 5 GB free, preferably 8 GB or more |
 

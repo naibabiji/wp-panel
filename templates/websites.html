@@ -9,13 +9,15 @@
 		</div>
     </div>
 
+    {{template "wp_install_result" .}}
     <!-- 重装 WordPress 对话框 -->
     <div x-show="reinstallModal.show" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60" @click.self="reinstallModal.show = false">
-        <div class="bg-gray-800 border border-gray-700 rounded-lg p-6 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
+        <form @submit.prevent="void 0" class="bg-gray-800 border border-gray-700 rounded-lg p-6 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
             <h3 class="text-lg font-bold text-white mb-2">
                 {{t .Lang "website.reinstall_wordpress"}} <span x-text="reinstallModal.site ? '— ' + reinstallModal.site.domain : ''"></span>
             </h3>
             <p class="text-sm text-red-400 mb-4">{{t .Lang "website.reinstall_warning"}}</p>
+            {{template "wp_install_fields" .}}
 
             <label class="flex items-center space-x-2 cursor-pointer mb-3">
                 <input type="checkbox" x-model="reinstallModal.cleanDefaults" class="w-4 h-4 rounded border-gray-600 bg-gray-700 text-blue-600">
@@ -49,10 +51,10 @@
             </div>
 
             <div class="flex justify-end space-x-3">
-                <button @click="reinstallModal.show = false" class="btn-secondary text-sm">{{t .Lang "website.cancel"}}</button>
-                <button @click="doReinstallWP()" class="text-sm py-2 px-4 rounded text-white" style="background-color: #7f1d1d;">{{t .Lang "website.confirm_reinstall"}}</button>
+                <button type="button" @click="reinstallModal.show = false" class="btn-secondary text-sm">{{t .Lang "website.cancel"}}</button>
+                <button type="button" @click="$el.form.reportValidity() && doReinstallWP()" :disabled="!!reinstallingId" class="text-sm py-2 px-4 rounded text-white" style="background-color: #7f1d1d;">{{t .Lang "website.confirm_reinstall"}}</button>
             </div>
-        </div>
+        </form>
     </div>
 
     <div class="card">
@@ -108,7 +110,7 @@
                                     <a :href="'/{{$.RandomSuffix}}/files?site_id=' + site.id" class="text-xs py-1 px-2 rounded" style="background-color: #1e3a5f; color: #93c5fd;">{{t .Lang "website.file_short"}}</a>
                                     <button x-show="site.status === 'active' || site.status === 'paused'" @click="toggleStatus(site)" class="text-xs py-1 px-2 rounded" :class="site.status === 'active' ? 'btn-warning bg-yellow-700 hover:bg-yellow-600 text-white' : 'btn-success text-xs'" x-text="site.status === 'active' ? t('website.site_pause') : t('website.site_enable')"></button>
                                     <button x-show="site.status === 'migrated'" @click="restoreMigrated(site)" class="btn-success text-xs py-1 px-2" x-text="t('website.restore_migrated')"></button>
-                                    <button x-show="site.site_type === 'wordpress'" @click="reinstallWP(site)" :disabled="reinstallingId === site.id" class="text-xs py-1 px-2 rounded" style="background-color: #7f1d1d; color: #fca5a5;" x-text="reinstallingId === site.id ? t('website.reinstalling') : t('website.reinstall')"></button>
+                                    <button x-show="site.site_type === 'wordpress'" @click="reinstallWP(site)" :disabled="!!reinstallingId" class="text-xs py-1 px-2 rounded" style="background-color: #7f1d1d; color: #fca5a5;" x-text="reinstallingId === site.id ? t('website.reinstalling') : t('website.reinstall')"></button>
                                     <button @click="deleteSite(site)" class="btn-danger text-xs py-1 px-2">{{t .Lang "website.delete"}}</button>
                                 </div>
                             </td>
@@ -124,6 +126,8 @@
 <script>
 function websiteList() {
     return {
+        ...wpInstallState(),
+        get wpDomain() { return this.reinstallModal.site?.domain; },
         websites: [],
         reinstallingId: null,
         reinstallModal: {
@@ -169,6 +173,8 @@ function websiteList() {
             } catch (e) { showToast(e.message, 'error'); }
         },
         async reinstallWP(site) {
+            this.wp = this.freshWP();
+            this.wpVisible = false;
             this.reinstallModal.site = site;
             this.reinstallModal.cleanDefaults = true;
             this.reinstallModal.removeUnusedThemes = true;
@@ -189,6 +195,7 @@ function websiteList() {
             try {
                 const body = {};
                 if (site.site_type === 'wordpress') {
+                    body.wp_install = {...this.wp};
                     body.clean_defaults = this.reinstallModal.cleanDefaults;
                     body.remove_unused_themes = this.reinstallModal.removeUnusedThemes;
                     body.install_themes = this.reinstallModal.installThemes;
@@ -196,9 +203,9 @@ function websiteList() {
                 }
                 const resp = await api('/websites/' + site.id + '/reinstall-wp', { method: 'POST', body });
                 if (resp.success) {
-                    showToast(resp.data?.message || t('website.reinstall_completed'), 'success');
+                    this.showWPLogin(body.wp_install, site.domain, resp.data);
                 }
-            } catch (e) { showToast(e.message, 'error'); }
+            } catch (e) { this.reinstallModal.show = true; showToast(e.message, 'error'); }
             this.reinstallingId = null;
         },
         async deleteSite(site) {
