@@ -2160,6 +2160,16 @@ func TestWordPressInstallForms(t *testing.T) {
 		if err := parseTemplates(t).ExecuteTemplate(&out, page, data); err != nil {
 			t.Fatal(err)
 		}
+		for _, binding := range []string{
+			`:type="wpVisible ? 'text' : 'password'"`,
+			`@click="wpVisible = !wpVisible"`,
+			`:type="wpSaved.visible ? 'text' : 'password'"`,
+			`@click="wpSaved.visible = !wpSaved.visible"`,
+		} {
+			if strings.Count(out.String(), binding) != 1 {
+				t.Errorf("%s: expected one independent password binding %s", page, binding)
+			}
+		}
 		if strings.Contains(out.String(), "data-reinstall-hint") != (page == "websites.html") {
 			t.Errorf("%s: refresh hint should only appear after reinstall", page)
 		}

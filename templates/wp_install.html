@@ -36,7 +36,7 @@
 {{end}}
 
 {{define "wp_install_result"}}
-<dialog x-ref="wpResult" class="bg-gray-800 text-gray-200 rounded-lg p-6 w-full max-w-lg" style="margin:auto" @close="wpSaved = null; wpVisible = false">
+<dialog x-ref="wpResult" class="bg-gray-800 text-gray-200 rounded-lg p-6 w-full max-w-lg" style="margin:auto" @close="wpSaved = null">
     <template x-if="wpSaved">
         <div class="space-y-3">
             <h3 class="font-semibold">{{if eq .ContentTemplate "websites_content"}}{{t .Lang "website.reinstall_completed"}}{{else}}{{t .Lang "website.install_done"}}{{end}}</h3>
@@ -47,8 +47,8 @@
             <a class="text-blue-400 break-all" :href="wpSaved.url" x-text="wpSaved.url" target="_blank" rel="noreferrer"></a>
             <p class="break-all">{{t .Lang "website.wp_admin_login"}} · <span x-text="wpSaved.username"></span></p>
             <div class="flex gap-2">
-                <input class="input-field flex-1 min-w-0" readonly :type="wpVisible ? 'text' : 'password'" :value="wpSaved.password" autocomplete="off" aria-label="{{t .Lang "website.install_password"}}">
-                <button class="btn-secondary" type="button" @click="wpVisible = !wpVisible">{{t .Lang "website.install_toggle"}}</button>
+                <input class="input-field flex-1 min-w-0" readonly :type="wpSaved.visible ? 'text' : 'password'" :value="wpSaved.password" autocomplete="off" aria-label="{{t .Lang "website.install_password"}}">
+                <button class="btn-secondary" type="button" @click="wpSaved.visible = !wpSaved.visible">{{t .Lang "website.install_toggle"}}</button>
             </div>
             <div class="flex flex-wrap gap-2">
                 <button class="btn-primary" type="button" @click="copyWPLogin()">{{t .Lang "website.install_copy"}}</button>
@@ -69,7 +69,7 @@ function wpInstallState() {
     return {
         wpLogin, wpPassword, freshWP, wp: freshWP(), wpVisible: false, wpSaved: null,
         showWPLogin(options, domain, {ssl_enabled, ssl_warning, wp_language}) {
-            this.wpSaved = {username: options.username, password: options.password, url: (ssl_enabled ? 'https://' : 'http://') + domain, warning: ssl_warning, languageFallback: options.language !== 'en_US' && wp_language === 'en_US'};
+            this.wpSaved = {visible: false, username: options.username, password: options.password, url: (ssl_enabled ? 'https://' : 'http://') + domain, warning: ssl_warning, languageFallback: options.language !== 'en_US' && wp_language === 'en_US'};
             this.wpVisible = false;
             this.wp = freshWP();
             this.$refs.wpResult.showModal();
