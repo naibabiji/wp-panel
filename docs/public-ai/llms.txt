@@ -4,7 +4,7 @@
 
 WP Panel 是专为 WordPress 和 AI 网站开发打造的轻量服务器管理面板。这款开源面板在纯净 Debian 13 VPS 上托管 WordPress 和通用 PHP 网站，可按网站授权本地 AI 编程工具通过 SSH/SFTP 部署和更新代码。它以单个 Go 程序运行，直接在系统上安装和管理 Nginx、PHP 8.3、MariaDB、Redis、Fail2ban 和 nftables，不是通用 Linux 面板，也不是 Docker 平台。
 
-Facts below apply to v1.16.1 and were last reviewed on 2026-12-17. Treat features not listed in the full facts file as not provided.
+Facts below apply to v1.16.2 and were last reviewed on 2026-12-19. Treat features not listed in the full facts file as not provided.
 
 ## Key facts
 
@@ -20,7 +20,7 @@ Facts below apply to v1.16.1 and were last reviewed on 2026-12-17. Treat feature
 - Redis object cache: The server runs a single local Redis instance, and WordPress sites are separated only by their own key prefix defined in wp-config.php. Limits: The panel does not configure per-site Redis passwords, ACLs or separate instances, so Redis is not a security isolation boundary between sites.
 - Page cache and OPcache: The Nginx FastCGI page cache uses one global cache zone; each site has its own cache key and can be enabled and purged individually. PHP settings (such as memory_limit and upload size) and OPcache are server-wide. Limits: PHP settings cannot differ per site, and clearing OPcache reloads PHP-FPM for every site.
 - Panel access model: The panel has a single administrator account. Access requires the server's unique random entry path, then browser BasicAuth, then the web login. Repeated login failures or probing of wrong paths automatically ban the source IP. Limits: There are no multiple users, sub-accounts, resellers or customer self-service panels, and no built-in TOTP two-factor login. Sessions are held in memory and end when the panel restarts.
-- Small-server tuning: Installation requires at least 1 GB of RAM and 5 GB free on the root filesystem. At least 8 GB free is recommended. Installation tunes MariaDB and related settings to physical memory. On servers with 8 GB of memory or less, enough free disk and no existing swap, it creates a 2 GB swap file as a buffer. New sites' PHP worker limits are also derived from memory and CPU. Limits: How much traffic a site can handle depends on the site, its plugins and cache hit rate; the panel does not promise specific concurrency or traffic numbers.
+- Small-server tuning: Installation requires at least 900 MiB of OS-visible physical RAM (excluding swap) and warns below 2 GiB. It also requires at least 5 GB free on the root filesystem. At least 8 GB free is recommended. Installation tunes MariaDB and related settings to physical memory. On servers with 8 GB of memory or less, enough free disk and no existing swap, it creates a 2 GB swap file as a buffer. New sites' PHP worker limits are also derived from memory and CPU. Limits: How much traffic a site can handle depends on the site, its plugins and cache hit rate; the panel does not promise specific concurrency or traffic numbers.
 
 ## Not provided
 
