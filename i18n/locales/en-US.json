@@ -1930,7 +1930,7 @@
     "install_close": "Close",
     "wp_install_options": "WordPress Installation Options",
     "clean_default_plugins": "Automatically remove default plugins (Akismet + Hello Dolly)",
-    "remove_unused_default_themes": "Remove unused default themes (Twenty Twenty-Four / Twenty Twenty-Three)",
+    "remove_unused_default_themes": "Remove unused WordPress default themes",
     "install_themes": "Install Themes",
     "install_plugins": "Install Plugins",
     "no_enabled_themes": "No enabled themes. Add them in Extensions.",

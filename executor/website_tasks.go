@@ -380,7 +380,7 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 	if payload.SiteType != "php" {
 		in, err := wpInstallRunner(cfg.Paths.WWWRoot, webRoot, systemUser)
 		if err == nil {
-			wpLanguage, err = installWordPress(context.Background(), in, domain, false, payload.WPInstall)
+			wpLanguage, err = installWordPress(context.Background(), in, domain, false, payload.WPInstall, payload.RemoveUnusedThemes, payload.InstallThemes)
 		}
 		if err != nil {
 			rollback()
@@ -530,10 +530,6 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 		if payload.CleanDefaults {
 			removeDefaultPlugins(webRoot)
 			log.Printf("已清理默认插件 site=%s", domain)
-		}
-		if payload.RemoveUnusedThemes {
-			removeUnusedThemes(webRoot)
-			log.Printf("已删除未使用默认主题 site=%s", domain)
 		}
 		if len(payload.InstallThemes) > 0 || len(payload.InstallPlugins) > 0 {
 			installExtensions(webRoot, systemUser, payload.InstallThemes, payload.InstallPlugins)
@@ -1661,7 +1657,7 @@ func ReinstallWordPress(ctx context.Context, webRoot, dbName, dbUser, systemUser
 	}
 
 	// Once the old database is gone, finish the bounded install even if the browser disconnects.
-	language, err := installWordPress(context.WithoutCancel(ctx), in, domain, ssl, install)
+	language, err := installWordPress(context.WithoutCancel(ctx), in, domain, ssl, install, removeThemes, installThemes)
 	if err != nil {
 		return "", fmt.Errorf("WordPress 初始化或管理员验证失败: %w", err)
 	}
@@ -1678,9 +1674,6 @@ func ReinstallWordPress(ctx context.Context, webRoot, dbName, dbUser, systemUser
 
 	if cleanDefaults {
 		removeDefaultPlugins(webRoot)
-	}
-	if removeThemes {
-		removeUnusedThemes(webRoot)
 	}
 	if len(installThemes) > 0 || len(installPlugins) > 0 {
 		installExtensions(webRoot, systemUser, installThemes, installPlugins)

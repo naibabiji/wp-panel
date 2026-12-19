@@ -111,12 +111,6 @@ func removeDefaultPlugins(webRoot string) {
 	os.Remove(filepath.Join(webRoot, "wp-content", "plugins", "hello.php"))
 }
 
-func removeUnusedThemes(webRoot string) {
-	for _, slug := range []string{"twentytwentyfour", "twentytwentythree"} {
-		os.RemoveAll(filepath.Join(webRoot, "wp-content", "themes", slug))
-	}
-}
-
 func installExtensions(webRoot, systemUser string, themes, plugins []string) {
 	for _, slug := range themes {
 		installZip(filepath.Join(webRoot, "wp-content", "themes"), slug, "theme")

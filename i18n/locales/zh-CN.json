@@ -2033,7 +2033,7 @@
     "install_close": "关闭",
     "wp_install_options": "WordPress 安装选项",
     "clean_default_plugins": "自动清理默认插件（Akismet + Hello Dolly）",
-    "remove_unused_default_themes": "删除未使用的默认主题（Twenty Twenty-Four / Twenty Twenty-Three）",
+    "remove_unused_default_themes": "删除未使用的 WordPress 默认主题",
     "install_themes": "安装主题",
     "install_plugins": "安装插件",
     "no_enabled_themes": "暂无已启用的主题，去「扩展配置」添加",

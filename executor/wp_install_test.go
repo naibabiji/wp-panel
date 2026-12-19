@@ -56,13 +56,14 @@ func TestWPInstallRunnerUsesStdinAndRequiresVerifiedSuccess(t *testing.T) {
 		script := `#!/bin/sh
 case "$*" in *Secret-12345678*) exit 1;; esac
 read -r payload || :
+case "$payload" in *'"install_themes":["selected"]'*'"remove_unused_themes":true'*) ;; *) exit 1;; esac
 case "$payload" in *'"title":"example.test"'*'"password":"Secret-12345678"'*'"url":"https://example.test"'*) ;; *) exit 1;; esac
 printf '%s' '` + output + `'
 `
 		if err := os.WriteFile(in.runuser, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		_, err := installWordPress(context.Background(), in, "example.test", true, o)
+		_, err := installWordPress(context.Background(), in, "example.test", true, o, true, []string{"selected"})
 		if (err == nil) != (output == "installed:en_US") || (err != nil && strings.Contains(err.Error(), o.Password)) {
 			t.Fatal("runner did not fail closed or leaked output")
 		}
@@ -154,5 +155,66 @@ func TestWPInstallPasswordMatchesLoginPOST(t *testing.T) {
 		if out, err := cmd.Output(); err != nil || string(out) != "installed:"+want {
 			t.Fatalf("login or locale verification failed for %q: %v", requested, err)
 		}
+	}
+}
+
+func TestWPInstallThemeCleanup(t *testing.T) {
+	php, err := exec.LookPath("php")
+	if err != nil {
+		t.Skip("php unavailable")
+	}
+	root := t.TempDir()
+	includes := filepath.Join(root, "wp-admin", "includes")
+	if err := os.MkdirAll(includes, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"update-core", "class-wp-filesystem-base", "class-wp-filesystem-direct"} {
+		if err := os.WriteFile(filepath.Join(includes, name+".php"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"child", "parent", "custom", "selected", "bundled", "renamed"} {
+		if err := os.MkdirAll(filepath.Join(root, "wp-content", "themes", name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Record deletion requests without touching any actual themes.
+	const fixture = `
+define('ABSPATH',getcwd().'/');
+function get_option($key){global $opts;return $opts[$key];}
+function get_stylesheet(){return get_option('stylesheet');}
+function get_template(){return get_option('template');}
+class ThemeFixture {
+    function __construct($slug){$this->slug=$slug;}
+    public $slug;
+    function get_stylesheet(){return $this->slug;}
+    function get_template(){return $this->slug==='child'?'parent':$this->slug;}
+    function get_stylesheet_directory(){return ABSPATH.'wp-content/themes/'.$this->slug;}
+    function get($key){
+        if($key==='TextDomain')return $this->slug;
+        return $this->slug==='renamed'?'https://example.test/':"https://wordpress.org/themes/$this->slug/";
+    }
+}
+function wp_get_themes(){global $themes;return $themes;}
+class WP_Filesystem_Direct {
+    function rmdir($path,$recursive){echo basename($path)."\n";}
+}
+foreach(['child','parent','custom','selected','bundled','renamed'] as $slug){
+    $themes[$slug]=new ThemeFixture($slug);
+    if($slug!=='custom')$_new_bundled_files["themes/$slug/"]='7.2';
+}
+$opts=['stylesheet'=>'child','template'=>'parent'];
+wp_panel_clean_bundled_themes(['selected']);
+$opts['template']='missing';
+wp_panel_clean_bundled_themes([]);
+$opts=['stylesheet'=>'bundled','template'=>'bundled'];
+wp_panel_clean_bundled_themes(['child']);
+$_new_bundled_files=[];
+wp_panel_clean_bundled_themes([]);
+`
+	cmd := exec.Command(php, "-n", "-r", wpThemeCleanupPHP+fixture)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "bundled\nselected\n" {
+		t.Fatalf("unexpected theme cleanup: %q (%v)", out, err)
 	}
 }

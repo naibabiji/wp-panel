@@ -124,8 +124,49 @@ if(!$user || $user->user_login!==$o['username'] || $user->user_email!==$o['email
  || !in_array('administrator',$user->roles,true) || !wp_check_password($password,$user->user_pass,$user->ID)
  || get_option('siteurl')!==$url || get_option('home')!==$url || (int)get_option('blog_public')!==$public
  || get_option('WPLANG')!==$wpLang || get_option('admin_email')!==$o['email'] || !get_option('db_version')) exit(1);
+if(!empty($input['remove_unused_themes'])){
+    try {
+        wp_panel_clean_bundled_themes($input['install_themes'] ?? []);
+    } catch (Throwable $ignored) {
+        // Optional cleanup must not invalidate a verified installation.
+    }
+}
 ob_end_clean();
 fwrite(STDOUT,'installed:'.$language);
+` + wpThemeCleanupPHP
+
+// Run as the site user on a fresh install, before publication or any extensions.
+// WordPress maintains the list of bundled theme directories in update-core.php.
+const wpThemeCleanupPHP = `
+function wp_panel_clean_bundled_themes(array $keep) {
+    $stylesheet = get_option('stylesheet');
+    $template = get_option('template');
+    if (!$stylesheet || !$template || get_stylesheet() !== $stylesheet || get_template() !== $template) return;
+    if (basename($stylesheet) !== $stylesheet || basename($template) !== $template) return;
+
+    $themes = wp_get_themes();
+    if (!isset($themes[$stylesheet], $themes[$template]) || $themes[$stylesheet]->get_template() !== $template) return;
+    $keep[] = $stylesheet;
+    $keep[] = $template;
+    foreach ($themes as $theme) {
+        if ($theme->get_template() !== $theme->get_stylesheet()) $keep[] = $theme->get_template();
+    }
+
+    global $_new_bundled_files;
+    require_once ABSPATH . 'wp-admin/includes/update-core.php';
+    if (empty($_new_bundled_files) || !is_array($_new_bundled_files)) return;
+    require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+    require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+    $fs = new WP_Filesystem_Direct(null);
+    foreach ($themes as $slug => $theme) {
+        if (in_array($slug, $keep, true) || !isset($_new_bundled_files["themes/$slug/"])) continue;
+        if (!preg_match('/^[a-z0-9_-]+$/D', $slug) || $theme->get('TextDomain') !== $slug) continue;
+        if (rtrim($theme->get('ThemeURI'), '/') !== "https://wordpress.org/themes/$slug") continue;
+        $path = ABSPATH . 'wp-content/themes/' . $slug;
+        if ($theme->get_stylesheet_directory() !== $path || realpath($path) !== $path) continue;
+        $fs->rmdir($path, true);
+    }
+}
 `
 
 func wpInstallRunner(wwwRoot, root, systemUser string) (wpCoreRunnerInput, error) {
@@ -136,7 +177,7 @@ func wpInstallRunner(wwwRoot, root, systemUser string) (wpCoreRunnerInput, error
 	return runner.validate(wpCoreUpdateExecution{WebRoot: root, SystemUser: systemUser})
 }
 
-func installWordPress(ctx context.Context, in wpCoreRunnerInput, domain string, ssl bool, o models.WPInstallOptions) (string, error) {
+func installWordPress(ctx context.Context, in wpCoreRunnerInput, domain string, ssl bool, o models.WPInstallOptions, removeThemes bool, installThemes []string) (string, error) {
 	if o.Language == "" {
 		o.Language = "en_US"
 	}
@@ -148,7 +189,10 @@ func installWordPress(ctx context.Context, in wpCoreRunnerInput, domain string, 
 	if ssl {
 		url = "https://" + domain
 	}
-	data, err := json.Marshal(map[string]any{"root": in.root, "url": url, "options": o})
+	data, err := json.Marshal(map[string]any{
+		"root": in.root, "url": url, "options": o,
+		"remove_unused_themes": removeThemes, "install_themes": installThemes,
+	})
 	if err != nil {
 		return "", err
 	}
