@@ -23,6 +23,7 @@ var pageTemplates = map[string]string{
 	"site_migration.html":          "site_migration_content",
 	"wordpress_overview.html":      "wordpress_overview_content",
 	"website_new.html":             "websites_new_content",
+	"website_proxy.html":           "website_proxy_content",
 	"website_portable_import.html": "website_portable_import_content",
 	"website_detail.html":          "websites_detail_content",
 	"wordpress_site_detail.html":   "wordpress_site_detail_content",
@@ -257,6 +258,19 @@ func TestLogAnalysisTrafficMetricCalculations(t *testing.T) {
 	harness := []byte(`
 function t(key, params = {}) { return key + '|' + JSON.stringify(params); }
 const page = logAnalysisPage();
+(async()=>{
+    const view=logAnalysisPage();
+    let resolveOld;
+    global.api=path=>path==='/log-analysis/81'?new Promise(resolve=>{resolveOld=resolve}):Promise.resolve({data:[]});
+    view.siteID='1';
+    const pending=view.loadJob(81);
+    view.siteID='-2';
+    view.changeSite();
+    view.job={domain:'B'}; view.report={access_requests:12};
+    resolveOld({data:{domain:'A',status:'completed',local_report:{}}});
+    await pending;
+    if(view.job.domain!=='B' || view.report.access_requests!==12)throw Error('late report replaced proxy results');
+})().catch(e=>{console.error(e);process.exitCode=1});
 page.report = null;
 if (page.statusCount('444') !== 0 || page.identifiedBotRequests() !== 0) throw new Error('null report fallback failed');
 page.report = { access_requests: 20, unique_ips: 8, status_codes: null, bots: null };
@@ -368,7 +382,7 @@ func TestFeatureSettingsAreSeparatedFromPanelSettings(t *testing.T) {
 
 func TestContentTemplatesRender(t *testing.T) {
 	contents := []string{
-		"dashboard_content", "websites_content", "site_migration_content", "wordpress_overview_content", "websites_new_content",
+		"dashboard_content", "websites_content", "site_migration_content", "wordpress_overview_content", "websites_new_content", "website_proxy_content",
 		"websites_detail_content", "wordpress_site_detail_content", "databases_content", "database_detail_content", "ai_diagnostics_content", "log_analysis_content", "cron_content", "backups_content", "remote_backup_settings_content", "firewall_content",
 		"files_content", "security_content", "settings_content",
 		"alert_content", "extensions_content", "software_content", "help_content",
@@ -2051,6 +2065,9 @@ func TestPageTitleKeysExist(t *testing.T) {
 func renderPage(t *testing.T, page, content string) []byte {
 	t.Helper()
 	data := testPageData(content)
+	if page == "website_proxy.html" {
+		data["ProxyCapabilities"] = executor.ProxyCapabilitySummary()
+	}
 	var output bytes.Buffer
 	if err := parseTemplates(t).ExecuteTemplate(&output, page, data); err != nil {
 		t.Fatalf("render %s: %v", page, err)
@@ -2080,7 +2097,7 @@ func parseTemplates(t *testing.T) *template.Template {
 }
 
 func TestDNSGuidePages(t *testing.T) {
-	for _, page := range []string{"website_new.html", "website_detail.html"} {
+	for _, page := range []string{"website_new.html", "website_detail.html", "website_proxy.html"} {
 		html := string(renderPage(t, page, pageTemplates[page]))
 		for _, part := range []string{`x-data="dnsGuide()"`, "/test/assets/js/dns_guide.js", "/test/assets/css/dns_guide.css"} {
 			if strings.Count(html, part) != 1 {
@@ -2089,7 +2106,7 @@ func TestDNSGuidePages(t *testing.T) {
 		}
 		// Mixing the raw domain with state written by x-effect can leave
 		// Alpine's visibility guard stale after a typo is corrected.
-		if page == "website_new.html" && !strings.Contains(html, `x-show="pending || records.length || problem === 'failed'"`) {
+		if page != "website_detail.html" && !strings.Contains(html, `x-show="pending || records.length || problem === 'failed'"`) {
 			t.Error("DNS reference visibility must follow preview state")
 		}
 		start := strings.Index(html, `class="dns-table"`)
@@ -2101,7 +2118,7 @@ func TestDNSGuidePages(t *testing.T) {
 			strings.Count(table, "默认") != 2 || strings.Contains(table, "<details") {
 			t.Errorf("%s: expected a five-column DNS record with default routing and TTL", page)
 		}
-		if strings.Contains(html, "添加附加域名") != (page == "website_new.html") {
+		if strings.Contains(html, "添加附加域名") != (page != "website_detail.html") {
 			t.Errorf("%s: alias suggestion scope", page)
 		}
 	}
@@ -2181,5 +2198,293 @@ func TestWordPressInstallForms(t *testing.T) {
 				t.Errorf("%s missing %s", page, part)
 			}
 		}
+	}
+}
+
+func TestProxyDiscoveryForm(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not available")
+	}
+	html := string(renderPage(t, "website_proxy.html", pageTemplates["website_proxy.html"]))
+	_, body, ok := strings.Cut(html, "function proxyEditor()")
+	if !ok {
+		t.Fatal("proxy form missing")
+	}
+	body, _, _ = strings.Cut(body, "</script>")
+	_, viewer, ok := strings.Cut(html, "function siteLogViewer(base)")
+	if !ok {
+		t.Fatal("site log viewer missing")
+	}
+	viewer, _, _ = strings.Cut(viewer, "</script>")
+	script := "function siteLogViewer(base)" + viewer + "\nfunction proxyEditor()" + body + `
+const assert=require('node:assert/strict');
+const document={body:{dataset:{panelPrefix:'/panel'}},querySelector:()=>null}, location={pathname:'/panel/websites/new/proxy'};
+const notices=[];
+function showToast(text,type,options){
+    const notice={text,type,options,removed:false};
+    notices.push(notice);
+    return {remove(){notice.removed=true}};
+}
+const editor=proxyEditor();
+editor.$refs={targets:{},options:{}};
+editor.form.domain='music.example.com';
+editor.aliases='alt.example.com';
+editor.cdnLoaded=editor.cdnEnabled=true;
+editor.cdnIDs=[2];
+const config={application:{name:'music'},https:true,requirements:{https:true,root_path:true},routes:[{id:'root',path:'/',upstream:{url:'http://127.0.0.1:18863'}}],proxy:{websocket:true,max_request_body_mib:0,request_buffering:false,response_buffering:false},health:{path:'/api/health',expected_status:200,expect:{type:'json',value:true}}};
+const r={id:'r1',preview:{config}};
+editor.registrations=[r];
+editor.choose(r);
+assert.equal(editor.selectedID,'r1');
+assert.equal(editor.domain,'music.example.com');
+assert.equal(editor.sslEnabled,true);
+assert.equal(editor.preview,null);
+assert.deepEqual(editor.draft().config,{...config,log_mode:'basic',error_log:true,log_retention_days:7,cdn_realip_group_ids:[2]});
+editor.form.config.log_mode='off';editor.form.config.log_retention_days=12;
+editor.form.config.routes[0].upstream.url='http://127.0.0.1:18000';
+assert.equal(editor.matchesSelection(),false);
+assert.equal(config.routes[0].upstream.url,'http://127.0.0.1:18863');
+editor.manual();
+assert.equal(editor.selectedID,'');
+assert.equal(editor.draft().config.health,undefined);
+assert.equal(editor.form.config.routes[0].upstream.url,'');
+assert.deepEqual(editor.draft().aliases,['alt.example.com']);
+editor.preview={config}; editor.adopt();
+assert.equal(editor.selectedID,'');
+assert.equal(editor.draft().config.health.path,'/api/health');
+assert.equal(editor.draft().config.log_mode,'off');assert.equal(editor.draft().config.log_retention_days,12);
+const t=k=>k;
+const app={working_directory:'/srv/app',program:'/usr/bin/bash',arguments:['./manage.sh'],actions:{status:['status','--json'],stop:['stop']},status_format:'json-v1'};
+editor.site={config,revision:1};
+r.preview.proposal=app;
+assert.equal(editor.proposals().length,1);
+editor.setupControl(r);
+assert.deepEqual(editor.allowed,['status','stop']);
+assert.equal(editor.jsonStatus,true);
+editor.control={approval:'saved',last:{action:'status',result:'stopped',at:'2026-12-17T00:00:00Z'}};
+assert.match(editor.jobText(),/control_stopped/);
+assert.match(editor.lastStatus(),/control_stopped/);
+editor.control.last.action='start';
+assert.equal(editor.lastStatus(),'proxy.unchecked');
+editor.control.last.action='status';
+editor.lost=true;
+assert.equal(editor.lastStatus(),'proxy.unchecked');
+editor.lost=false;
+editor.site.aliases=[];
+editor.site.domain='music.example.com';
+editor.fill(editor.site);
+editor.panel='settings';
+editor.form.config.routes[0].upstream.url='http://127.0.0.1:19999';
+editor.cancelEdit();
+assert.equal(editor.panel,'');
+assert.equal(editor.form.config.routes[0].upstream.url,'http://127.0.0.1:18863');
+assert.equal(editor.healthSummary(),'proxy.unchecked');
+editor.checks={routes:[{route_id:'root',code:'HEALTH_OK'}]};
+assert.equal(editor.healthSummary(),'proxy.healthy');
+editor.panel='switch';
+assert.equal(editor.healthSummary(),'proxy.unchecked');
+editor.cancelEdit();
+editor.site.config={...config,application:{id:'a',instance_id:'one'}};
+assert.equal(editor.changedTargets().length,0);
+r.preview.config={...editor.site.config,routes:[{path:'/',upstream:{url:'http://127.0.0.1:18864'}}]};
+assert.equal(editor.changedTargets().length,1);
+r.preview.config=config;
+editor.site.config={...config,routes:[{path:'/',upstream:{url:'http://127.0.0.1:19000'}}]};
+assert.equal(editor.proposals().length,0);
+editor.setupControl(null);
+editor.mode='executable';editor.maintainer='root';editor.entryPath='/opt/legacy/manage';editor.allowed=['restart'];
+assert.equal(editor.canApprove(),true);
+assert.deepEqual(editor.controlSpec(),{suggested_user:'root',working_directory:'/opt/legacy',program:'./manage',actions:{restart:['restart']}});
+for (const m of [
+ {program:'/usr/bin/docker',arguments:['compose'],unit:'music'},
+ {program:'/usr/bin/docker',unit:'music'},
+ {program:'/usr/bin/systemctl',unit:'music.service'},
+ {program:'/usr/bin/pm2',unit:'music'},
+ {program:'/usr/bin/python3',working_directory:'/srv/legacy',arguments:['./manage.py']},
+ {program:'./manage',working_directory:'/srv/legacy'}
+]){
+ const proposal={...m,suggested_user:'root',actions:{status:['status'],restart:['restart']}};
+ editor.setupControl({id:'reg',preview:{proposal}});
+ assert.deepEqual(editor.controlSpec(),proposal);
+ assert(!editor.describe(proposal).includes('undefined'));
+}
+
+const questions=[],answers=[];
+async function confirmModal(message,options){
+ assert.equal(options.topLayer,true);
+ questions.push(message);
+ return answers.shift()??false;
+}
+(async()=>{
+ const e=proxyEditor();
+ e.form.config.https=false;
+ e.site={domain:'music.example.com',aliases:[],config,revision:1};
+ e.control={approval:'approved',domains:[e.site.domain]};
+ e.registrations=[r];
+ let writes=0;
+ e.run=()=>{writes++};
+ await e.removeCandidate(r);
+ await e.manage('revoke');
+ await e.write('delete');
+ await e.write('remove');
+ await e.save();
+ assert.equal(e.restore,undefined);
+ assert.ok(questions.at(-1).includes('proxy.previous')&&questions.at(-1).includes('proxy.next'));
+ await e.write('edit',{config:{...config,routes:[]}});
+ assert.deepEqual(questions.map(q=>['candidate_confirm','control_revoke','remove_warning','cert_warning','http','control_unbind'].find(k=>q.includes('proxy.'+k))),
+   ['candidate_confirm','control_revoke','remove_warning','cert_warning','http','control_unbind']);
+ assert.equal(writes,0);
+ assert.equal(e.registrations[0],r);
+ answers.push(true);
+ await e.removeCandidate(r);
+ assert.equal(writes,1);
+ const logs=proxyEditor();
+ logs.site={domain:'test.example',aliases:[],config:{...config,log_mode:'basic',error_log:false,log_retention_days:7}};
+ logs.logRetentionDays=14;
+ logs.form.domain='pending.example';
+ logs.write=async(action,draft)=>{
+   assert.equal(action,'logs');
+   assert.deepEqual(draft,{config:{log_mode:'basic',error_log:false,log_retention_days:14}});
+ };
+ await logs.saveLogRetention();
+ assert.equal(logs.logRetentionDays,7);
+ assert.equal(logs.site.config.log_retention_days,7);
+ const worker=proxyEditor();
+ await worker.run(async()=>{});
+ assert.equal(notices.length,0);
+ await worker.run(async()=>{
+   await new Promise(resolve=>setTimeout(resolve,450));
+   assert.equal(worker.busy,true);
+   assert.equal(notices[0].options.persistent,true);
+   assert.equal(notices[0].removed,false);
+   throw new Error('offline');
+ });
+ assert.equal(worker.busy,false);
+ assert.equal(notices[0].removed,true);
+ assert.equal(notices.length,2);
+ assert.equal(notices[1].type,'error');
+
+ const snapshot={public_url:'',entry_enabled:false,configuration_revision:7,routes:config.routes};
+ let copied=[],fail=false;
+ const handoff=proxyEditor();
+ handoff.id='demo';
+ handoff.site={config};
+ global.api=async path=>{
+   assert.equal(path,'/proxy/sites/demo/access-info');
+   if(fail)throw new Error('offline');
+   return {data:snapshot};
+ };
+ Object.defineProperty(global,'navigator',{value:{clipboard:{writeText:async text=>copied.push(text)}}});
+ await handoff.handoff();
+ assert.deepEqual(handoff.access,snapshot);
+ const [instructions,scope,json]=handoff.summary.split(/\n\nproxy.access_snapshot\n\n|^proxy.ai\n\n/);
+ assert.equal(instructions,'');
+ assert.match(scope,/SSL certificates/);
+ assert.match(scope,/CDN real client IP/);
+ assert.match(scope,/Request protection and banned IPs/);
+ assert.doesNotMatch(scope,/WordPress inventory and updates|machine_entries|server_ai_policy/);
+ assert.deepEqual(JSON.parse(json),snapshot);
+ await handoff.copyHandoff();
+ assert.deepEqual(copied,[handoff.summary]);
+ let selected=false;
+ handoff.$refs={promptPreview:{open:false,querySelector:()=>({select(){selected=true}})}};
+ navigator.clipboard.writeText=async()=>{throw new Error('unavailable')};
+ await handoff.copyHandoff();
+ assert.equal(handoff.$refs.promptPreview.open,true);
+ assert.equal(selected,true);
+ fail=true;
+ await handoff.handoff();
+ assert.equal(handoff.access,null);
+ assert.equal(handoff.summary,'');
+ await handoff.copyHandoff();
+ assert.equal(copied.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+`
+	if b, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+}
+
+func TestProxyHTTPDefaultNotice(t *testing.T) {
+	const page = "website_proxy.html"
+	tmpl := parseTemplates(t)
+	for _, conflict := range []bool{true, false} {
+		data := testPageData(pageTemplates[page])
+		data["HTTPDefaultConflict"] = conflict
+		var out bytes.Buffer
+		if err := tmpl.ExecuteTemplate(&out, page, data); err != nil {
+			t.Fatal(err)
+		}
+		msg := i18n.T(i18n.DefaultLang, "proxy.http_default_conflict")
+		if strings.Contains(out.String(), msg) != conflict {
+			t.Fatalf("default host notice for conflict=%v", conflict)
+		}
+	}
+}
+
+func TestFPMQueueAndAISetupGuidance(t *testing.T) {
+	for _, lang := range []string{i18n.DefaultLang, i18n.English} {
+		data := testPageData("websites_detail_content")
+		data["Lang"] = lang
+		data["MessagesJSON"] = i18n.MessagesJSON(lang, i18nKeys)
+		var page bytes.Buffer
+		if err := parseTemplates(t).ExecuteTemplate(&page, "website_detail.html", data); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"/fpm-queue", "/test/software", "aiBusyFailed = true", "fpmQueue?.congested", i18n.T(lang, "ai_development.restart_hint"), i18n.T(lang, "website.fpm_queue")} {
+			if !strings.Contains(page.String(), want) {
+				t.Errorf("%s missing %q", lang, want)
+			}
+		}
+		if strings.Contains(page.String(), "/software/guard/action") {
+			t.Error("site setup must not restart shared services")
+		}
+	}
+}
+
+func TestDiagnosticSiteAndSessionChangesDiscardLateResponses(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not available")
+	}
+	page := renderPage(t, "ai_diagnostics.html", "ai_diagnostics_content")
+	match := regexp.MustCompile(`(?s)function aiDiagnosticsPage\(\).*?</script>`).Find(page)
+	if match == nil {
+		t.Fatal("missing script")
+	}
+	script := strings.TrimSuffix(string(match), "</script>") + `
+const assert = require('node:assert/strict');
+const t = k=>k;
+const showToast = ()=>{};
+(async()=>{
+ for (const action of ['loadSession','fetchSessions','fetchMessages','sendFollowup','runDiagnosis']){
+  const view=aiDiagnosticsPage();
+  view.selectedSiteID='3';
+  view.currentSessionID=81;
+  view.followupText='previous site';
+  let resolve,reject;
+  global.api=()=>new Promise((r,j)=>{resolve=r;reject=j});
+  const pending=view[action](81);
+  global.api=async()=>({success:true,data:[]});
+  view.selectedSiteID='-9';
+  await view.onSiteChange();
+  if(action==='sendFollowup')reject(Error('late failure'));
+  else resolve({success:true,data:{session_id:81,report:{summary:'from A'}}});
+  await pending;
+  assert.equal(view.currentSessionID,null,action);
+  assert.equal(view.report,null,action);
+  assert.equal(view.followupText,'',action);
+  assert.deepEqual(view.sessions,[],action);
+  assert.deepEqual(view.messages,[],action);
+  assert.equal(view.error,'',action);
+ }
+})().catch(e=>{console.error(e);process.exitCode=1});
+`
+	cmd := exec.Command(node, "-")
+	cmd.Stdin = strings.NewReader(script)
+	if out, e := cmd.CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
 	}
 }

@@ -98,7 +98,7 @@
                             <td class="table-cell"><span :class="site.monitoring_enabled ? 'badge-success' : 'badge-info'" x-text="site.monitoring_enabled ? t('website.monitoring_enabled') : t('website.monitoring_disabled')"></span></td>
                             <td class="table-cell"><span :class="!site.anomaly_monitoring_applicable ? 'badge-info' : site.anomaly_monitoring_enabled ? 'badge-success' : 'badge-info'" x-text="!site.anomaly_monitoring_applicable ? t('website.not_applicable') : site.anomaly_monitoring_enabled ? t('website.monitoring_enabled') : t('website.monitoring_disabled')"></span></td>
                             <td class="table-cell"><span :class="site.fastcgi_cache_enabled ? 'badge-success' : 'badge-info'" x-text="site.fastcgi_cache_enabled ? t('website.enabled') : t('website.disabled')"></span></td>
-                            <td class="table-cell"><span :class="site.access_log_mode === 'full' ? 'badge-success' : site.access_log_mode === 'error_only' ? 'badge-warning' : 'badge-info'" x-text="site.access_log_mode === 'full' ? t('website.access_log_full') : site.access_log_mode === 'error_only' ? t('website.access_log_error_only') : t('website.access_log_off')"></span></td>
+                            <td class="table-cell"><span :class="site.access_log_mode === 'full' ? 'badge-success' : site.access_log_mode === 'error_only' ? 'badge-warning' : 'badge-info'" x-text="site.access_log_mode === 'full' ? t('website.access_log_full') : site.access_log_mode === 'error_only' ? t('website.access_log_error_only') : site.access_log_mode === 'basic' ? t('proxy.log_basic') : t('website.access_log_off')"></span></td>
                             <td class="table-cell">
                                 <a :href="'/{{$.RandomSuffix}}/databases/' + site.id" :class="site.backup_enabled ? 'badge-success' : 'badge-info'" class="hover:opacity-80" x-text="site.backup_enabled ? t('website.enabled') : t('website.disabled')"></a>
                             </td>
@@ -116,7 +116,18 @@
                             </td>
                         </tr>
                     </template>
-                    <tr x-show="websites.length === 0"><td colspan="12" class="table-cell text-center text-gray-500 py-8">{{t .Lang "website.no_websites"}}</td></tr>
+                    <template x-for="s in proxies" :key="s.id">
+                        <tr class="border-b border-gray-700/50">
+                            <td class="table-cell"><span x-text="s.domain"></span><div class="text-xs text-blue-400">{{t .Lang "proxy.title"}}</div></td>
+                            <td class="table-cell" x-text="statusText(s.state)"></td>
+                            <td class="table-cell">—</td>
+                            <td class="table-cell" x-text="s.ssl_expiry?.slice(0,10) || (s.config.https ? t('proxy.pending') : 'HTTP')"></td>
+                            <td colspan="6" class="table-cell text-gray-400" x-text="s.config.routes.map(r=>r.upstream.url).join(' · ')"></td>
+                            <td class="table-cell" x-text="s.expires_at || '—'"></td>
+                            <td class="table-cell"><a :href="'/{{$.RandomSuffix}}/websites/proxy/' + s.id" class="btn-secondary text-xs py-1 px-2">{{t .Lang "website.details"}}</a></td>
+                        </tr>
+                    </template>
+                    <tr x-show="websites.length === 0 && proxies.length === 0"><td colspan="12" class="table-cell text-center text-gray-500 py-8">{{t .Lang "website.no_websites"}}</td></tr>
                 </tbody>
             </table>
         </div>
@@ -128,7 +139,7 @@ function websiteList() {
     return {
         ...wpInstallState(),
         get wpDomain() { return this.reinstallModal.site?.domain; },
-        websites: [],
+        websites: [], proxies: [],
         reinstallingId: null,
         reinstallModal: {
             show: false,
@@ -143,6 +154,7 @@ function websiteList() {
             try {
                 const resp = await api('/websites');
                 if (resp.success) this.websites = resp.data || [];
+                this.proxies = (await api('/proxy/sites')).data || [];
             } catch (e) { showToast(e.message, 'error'); }
         },
         statusText(status) {

@@ -437,7 +437,7 @@ func (h *SoftwareHandler) SaveConfig(c *gin.Context) {
 				return
 			}
 		} else if req.Name == "Nginx" {
-			os.WriteFile(configPath, []byte("# WP Panel\n"), 0644)
+			os.WriteFile(configPath, []byte("# WP Panel\n"), 0600)
 		} else if req.Name == "MariaDB" {
 			os.WriteFile(configPath, []byte("# WP Panel\n[mysqld]\n"), 0644)
 		}
@@ -462,7 +462,7 @@ func (h *SoftwareHandler) SaveConfig(c *gin.Context) {
 	}
 
 	// Simple backup
-	os.WriteFile(configPath+".wppanel.bak", data, 0644)
+	os.WriteFile(configPath+".wppanel.bak", data, 0600)
 
 	// Replace value using appropriate function per software
 	var newContent string

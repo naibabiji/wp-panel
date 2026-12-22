@@ -701,9 +701,17 @@ func TestPortableRetryChecksActualResourcesAndRequiresCurrentConfirmation(t *tes
 		t.Fatal("potentially published resources must not be listed for cleanup")
 	}
 	proof.Sealed = false
+	challenge := service.portableChallengePath(proof.Attempt)
+	if err := os.Mkdir(challenge, 0755); err != nil {
+		t.Fatal(err)
+	}
+	proof.Owned[challenge], err = portablePathIdentity(challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
 	setProof(proof)
 	plan, err := service.RetryPlan(task.ID, []string{"www.backup.test"})
-	if err != nil || plan.Token == "" || !plan.MaterialsReady || len(plan.Resources) != 1 || plan.Resources[0] != webRoot {
+	if err != nil || plan.Token == "" || !plan.MaterialsReady || len(plan.Resources) != 2 || plan.Resources[0] != webRoot || plan.Resources[1] != challenge {
 		t.Fatalf("retry plan: %+v %v", plan, err)
 	}
 	if _, err := service.PrepareRetry(task.ID, nil, 0); err != nil {

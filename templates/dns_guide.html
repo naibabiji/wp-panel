@@ -1,5 +1,5 @@
 {{define "dns_guide"}}
-{{$new := eq .ContentTemplate "websites_new_content"}}
+{{$new := eq .ContentTemplate "websites_new_content" "website_proxy_content"}}
 <section class="dns-guide text-sm text-gray-300" x-data="dnsGuide()"
     {{if $new}}x-effect="preview(domain, aliases)"{{else}}x-effect="preview(site.domain, site.aliases || '')"{{end}}>
     <header class="flex items-center justify-between">

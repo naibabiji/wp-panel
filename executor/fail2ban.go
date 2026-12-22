@@ -165,6 +165,7 @@ filter = wppanel
 action = nftables-multiport[name=wppanel, port="http,https"]
          wppanel-nginx[name=wppanel]
 logpath = /www/wwwlogs/*/access.log
+          /www/wwwlogs/*/access-security.log
           /www/wwwlogs/*/error.log
 maxretry = %d
 findtime = %d
@@ -181,6 +182,7 @@ filter = wppanel-404
 action = nftables-multiport[name=wppanel-404, port="http,https"]
          wppanel-nginx[name=wppanel-404]
 logpath = /www/wwwlogs/*/access.log
+          /www/wwwlogs/*/access-security.log
 maxretry = 30
 findtime = 60
 bantime = %d
@@ -479,6 +481,7 @@ func ensureLogFiles() {
 				continue
 			}
 			touch("/www/wwwlogs/" + e.Name() + "/access.log")
+			touch("/www/wwwlogs/" + e.Name() + "/access-security.log")
 			touch("/www/wwwlogs/" + e.Name() + "/error.log")
 			touch("/www/wwwlogs/" + e.Name() + "/wp-security.log")
 			touch("/www/wwwlogs/" + e.Name() + "/wp-login-security.log")
@@ -506,6 +509,7 @@ func ensureSiteLogFiles(logDir string) {
 		return
 	}
 	touch(filepath.Join(logDir, "access.log"))
+	touch(filepath.Join(logDir, "access-security.log"))
 	touch(filepath.Join(logDir, "error.log"))
 	touch(filepath.Join(logDir, "wp-security.log"))
 	touch(filepath.Join(logDir, "wp-login-security.log"))

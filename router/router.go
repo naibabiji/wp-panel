@@ -486,6 +486,7 @@ var i18nKeys = []string{
 	"alert.type_remote_backup_failed",
 	"alert.type_service_abnormal",
 	"alert.type_site_unavailable",
+	"alert.type_fpm_queue",
 	"alert.type_ssl_expire",
 	"alert.type_system_update",
 	"alert.type_website_expiry",
@@ -527,6 +528,195 @@ var i18nKeys = []string{
 	"database.wordpress_password_help",
 	"website.status_paused",
 	"website.status_running",
+	"proxy.domains",
+	"proxy.settings",
+	"proxy.switch",
+	"proxy.grant",
+	"proxy.app",
+	"proxy.recent",
+	"proxy.proposed",
+	"proxy.authorize",
+	"proxy.configure",
+	"proxy.destination",
+	"proxy.upload",
+	"proxy.unlimited",
+	"proxy.health_label",
+	"proxy.changed_target",
+	"proxy.review",
+	"proxy.modify",
+	"proxy.ssl",
+	"proxy.expired",
+	"proxy.source",
+	"proxy.automatic",
+	"proxy.custom",
+	"proxy.expiration",
+	"proxy.ssl_manage",
+	"proxy.unchecked",
+	"proxy.healthy",
+	"proxy.unhealthy",
+	"proxy.unset",
+	"proxy.title",
+	"log_analysis.requests",
+	"log_analysis.unique_ips",
+	"log_analysis.status_codes",
+	"proxy.history_failed",
+	"proxy.log_ask",
+	"proxy.log_mode",
+	"proxy.log_off",
+	"proxy.log_basic",
+	"proxy.log_detail",
+	"proxy.log_help",
+	"proxy.log_note",
+	"proxy.log_ip",
+	"proxy.log_upstream",
+	"proxy.log_latency",
+	"proxy.log_connect",
+	"proxy.log_duration",
+	"proxy.log_minutes",
+	"proxy.log_routes",
+	"proxy.log_traffic",
+	"proxy.log_clients",
+	"proxy.log_slow",
+	"proxy.log_agents",
+	"proxy.log_recent",
+	"proxy.log_partial",
+	"proxy.log_missed",
+	"proxy.log_privacy",
+	"proxy.log_question",
+	"proxy.log_empty",
+	"proxy.log_cache",
+	"proxy.log_bytes",
+	"proxy.log_ips",
+	"proxy.log_paths",
+	"proxy.shared",
+	"proxy.intro",
+	"proxy.import",
+	"proxy.discovered",
+	"proxy.select",
+	"proxy.selected",
+	"proxy.applied",
+	"proxy.manual_entry",
+	"proxy.alias_optional",
+	"proxy.tls_required",
+	"proxy.tls_first",
+	"proxy.connection",
+	"proxy.preview",
+	"proxy.adopt",
+	"proxy.ignore",
+	"proxy.cdn_default",
+	"proxy.cdn_enable",
+	"proxy.cdn_warning",
+	"proxy.cdn_pick",
+	"proxy.cdn_none",
+	"proxy.cdn_inactive",
+
+	"proxy.candidate_remove",
+	"proxy.candidate_confirm",
+	"proxy.control_mode",
+	"proxy.control_executable",
+	"proxy.control_container",
+	"proxy.control_project",
+	"proxy.control_target",
+	"proxy.control_path",
+	"proxy.control_preview",
+	"proxy.control_service_tip",
+	"proxy.control_docker_tip",
+	"proxy.control_pm_tip",
+	"proxy.control_runtime",
+	"proxy.control_permission",
+	"proxy.control_test",
+	"proxy.control_invalid",
+	"proxy.control_recheck",
+	"proxy.control_suggestion",
+	"proxy.control_title",
+	"proxy.control_tip",
+	"proxy.control_manual",
+	"proxy.control_setup",
+	"proxy.control_user",
+	"proxy.control_dir",
+	"proxy.control_file",
+	"proxy.control_allow",
+	"proxy.control_risk",
+	"proxy.control_revoke",
+	"proxy.control_impact",
+	"proxy.control_changed",
+	"proxy.control_unsafe",
+	"proxy.control_busy",
+	"proxy.control_status",
+	"proxy.control_start",
+	"proxy.control_stop",
+	"proxy.control_restart",
+	"proxy.control_pending",
+	"proxy.control_completed",
+	"proxy.control_running",
+	"proxy.control_stopped",
+	"proxy.control_degraded",
+	"proxy.control_failed",
+	"proxy.control_app_busy",
+	"proxy.control_unknown",
+	"proxy.control_timeout",
+	"proxy.control_lost",
+	"proxy.control_unbind",
+	"proxy.control_json",
+	"proxy.control_source",
+	"proxy.control_last",
+	"proxy.candidate_changed",
+	"proxy.candidate_error",
+	"proxy.candidate_removed",
+	"proxy.domain",
+	"proxy.alias",
+	"proxy.target",
+	"proxy.hint",
+	"proxy.tls",
+	"proxy.advanced",
+	"proxy.strip",
+	"proxy.add",
+	"proxy.body",
+	"proxy.request",
+	"proxy.response",
+	"proxy.connect",
+	"proxy.read",
+	"proxy.send",
+	"proxy.health",
+	"proxy.status",
+	"proxy.boolean",
+	"proxy.check",
+	"proxy.save",
+	"proxy.updated",
+	"proxy.entry",
+	"proxy.pending",
+	"proxy.pause",
+	"proxy.enable",
+	"proxy.delete",
+	"proxy.remove",
+	"proxy.auto",
+	"proxy.manual",
+	"proxy.note",
+	"proxy.date",
+	"proxy.handoff",
+	"proxy.no_address",
+	"proxy.ai",
+	"proxy.access_snapshot",
+	"proxy.invalid",
+	"proxy.read_error",
+	"proxy.busy",
+	"proxy.confirm",
+	"proxy.remove_warning",
+	"proxy.cert_warning",
+	"proxy.previous",
+	"proxy.next",
+	"proxy.test_hint",
+	"proxy.disabled",
+	"proxy.active",
+	"proxy.working",
+	"proxy.copy",
+	"proxy.secure",
+	"proxy.http",
+	"proxy.limit",
+	"proxy.saved",
+	"proxy.transfer",
+	"proxy.drop",
+
 	"website.status_migrated",
 	"website.status_deleting",
 	"website.restore_migrated",
@@ -534,6 +724,7 @@ var i18nKeys = []string{
 	"website.restore_migrated_confirm",
 	"website.restore_migrated_success",
 	"website.generic_php_site",
+	"website.fpm_unknown",
 	"website.auto_detect",
 	"website.detecting",
 	"website.backup_auto",
@@ -1112,6 +1303,7 @@ var i18nKeys = []string{
 	"ai_development.enable_button",
 	"ai_development.enable_confirm",
 	"ai_development.enable_busy_force_confirm",
+	"ai_development.restart_hint",
 	"ai_development.ssh_pubkey_repair_confirm",
 	"ai_development.ssh_pubkey_repair_rotate_confirm",
 	"ai_development.enable_failed_after_ssh_repair",
@@ -1706,6 +1898,24 @@ func SetupRouter(cfg *config.Config, tmplFS embed.FS, staticFS embed.FS, version
 	wpThemeUpdateHandler := newWPThemeUpdateHandler(db, cfg.Panel.BackupDir)
 	wpUpdateBackupHandler := &handlers.WPUpdateBackupHandler{BackupDir: cfg.Panel.BackupDir}
 	wpUpdateLogHandler := &handlers.WPUpdateLogHandler{}
+	protected.GET("/api/proxy/sites", handlers.ProxyList)
+	protected.GET("/api/proxy/sites/:id", handlers.ProxyShow)
+	protected.GET("/api/proxy/sites/:id/management", handlers.ProxyManagement)
+	protected.POST("/api/proxy/sites/:id/management", handlers.ProxyManagement)
+	protected.GET("/api/proxy/sites/:id/access-info", handlers.ProxyAccess)
+
+	protected.GET("/api/proxy/sites/:id/logs", handlers.ProxyViewLogs)
+	protected.GET("/api/proxy/sites/:id/log-files", handlers.ProxyListLogFiles)
+	protected.GET("/api/proxy/sites/:id/logs/download", handlers.ProxyDownloadLogFile)
+	protected.DELETE("/api/proxy/sites/:id/logs", handlers.ProxyClearLogs)
+	protected.GET("/api/proxy/registrations", handlers.ProxyRegistrations)
+	protected.DELETE("/api/proxy/registrations/:id", handlers.ProxyRemoveRegistration)
+	protected.POST("/api/proxy/preview", handlers.ProxyPreview)
+	protected.POST("/api/proxy/check", handlers.ProxyCheck)
+	protected.POST("/api/proxy/sites", handlers.ProxyWrite)
+	protected.PUT("/api/proxy/sites/:id", handlers.ProxyWrite)
+	protected.DELETE("/api/proxy/sites/:id", handlers.ProxyWrite)
+	protected.POST("/api/proxy/sites/:id/certificate", handlers.ProxyWrite)
 	protected.GET("/api/websites", websiteHandler.List)
 	protected.GET("/api/wp-fleet/overview", wpFleetOverviewHandler.Overview)
 	protected.POST("/api/wp-fleet/inventory-refresh", wpFleetOverviewHandler.RefreshAll)
@@ -1713,6 +1923,7 @@ func SetupRouter(cfg *config.Config, tmplFS embed.FS, staticFS embed.FS, version
 	protected.POST("/api/websites/ssl-preflight", websiteHandler.SSLPreflight)
 	protected.POST("/api/websites/dns-guide", websiteHandler.DNSGuide)
 	protected.GET("/api/websites/:id", websiteHandler.Get)
+	protected.GET("/api/websites/:id/fpm-queue", websiteHandler.FPMQueue)
 	protected.GET("/api/websites/:id/wp-inventory", wpInventoryHandler.Summary)
 	protected.POST("/api/websites/:id/wp-inventory/refresh", wpInventoryHandler.Refresh)
 	protected.GET("/api/websites/:id/wp-inventory/tasks/:task_id", wpInventoryHandler.Task)
@@ -1935,6 +2146,14 @@ func SetupRouter(cfg *config.Config, tmplFS embed.FS, staticFS embed.FS, version
 		data["WPInstallLanguages"] = executor.WPInstallLanguages
 		c.HTML(http.StatusOK, "website_new.html", data)
 	})
+	proxyPage := func(c *gin.Context) {
+		data := pageData(suffix, "websites", "website_proxy_content", c)
+		data["HTTPDefaultConflict"] = executor.NginxHTTPDefaultConflict()
+		data["ProxyCapabilities"] = executor.ProxyCapabilitySummary()
+		c.HTML(http.StatusOK, "website_proxy.html", data)
+	}
+	protected.GET("/websites/new/proxy", proxyPage)
+	protected.GET("/websites/proxy/:id", proxyPage)
 	protected.GET("/websites/new/backup", func(c *gin.Context) {
 		c.HTML(http.StatusOK, "website_portable_import.html", pageData(suffix, "websites", "website_portable_import_content", c))
 	})

@@ -1,18 +1,16 @@
 package executor
 
 import (
-	"bufio"
-	"compress/gzip"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,15 +40,16 @@ func ReconcileInterruptedLogAnalysisJobs(db *sql.DB) (int64, error) {
 	return result.RowsAffected()
 }
 
-var combinedLogPattern = regexp.MustCompile(`^(\S+) \S+ \S+ \[([^]]+)\] "(\S+) ([^ ]+) [^"]+" (\d{3}) \S+ "[^"]*" "([^"]*)"`)
 var accessLogPeerPattern = regexp.MustCompile(`(?:^|\s)peer=(\S+)\s*$`)
 var bracketTimePattern = regexp.MustCompile(`^\[([^]]+)\]`)
 var nginxTimePattern = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})`)
 var logAnalysisIPv4Pattern = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+var logQueryPattern = regexp.MustCompile(`\?[^\s"\x27]*`)
 var logAnalysisSecretPattern = regexp.MustCompile(`(?i)(password|passwd|token|api[_-]?key|authorization|cookie)([=: ]+)([^\s&"']+)`)
 var logAnalysisWebRootPattern = regexp.MustCompile(`/www/wwwroot/[^/\s]+`)
 
 type logAnalysisAccumulator struct {
+	timing                timingStats
 	report                *models.LogAnalysisReport
 	status                map[string]int
 	hourly                map[string]int
@@ -73,21 +72,18 @@ type logAnalysisAccumulator struct {
 // AnalyzeWebsiteLogs scans all current and rotated site logs and keeps only
 // records whose own timestamp falls inside the requested interval.
 func AnalyzeWebsiteLogs(site *models.Website, startAt, endAt time.Time, db *sql.DB, lang string) (*models.LogAnalysisReport, error) {
-	if site == nil || site.ID <= 0 {
+	if site == nil || site.ID == 0 || (site.ID < 0) != (site.SiteType == "proxy") {
 		return nil, fmt.Errorf("website not found")
 	}
 	if !startAt.Before(endAt) || endAt.Sub(startAt) > 7*24*time.Hour {
 		return nil, fmt.Errorf("invalid analysis time range")
 	}
-	cleanDir := filepath.Clean(site.LogDir)
-	if !filepath.IsAbs(cleanDir) {
-		return nil, fmt.Errorf("invalid site log directory")
-	}
-	entries, err := os.ReadDir(cleanDir)
+	siteArchiveMu.RLock()
+	defer siteArchiveMu.RUnlock()
+	files, err := analysisFiles(site, false)
 	if err != nil {
-		return nil, fmt.Errorf("read site log directory: %w", err)
+		return nil, err
 	}
-
 	report := &models.LogAnalysisReport{
 		SiteID: site.ID, Domain: site.Domain, StartAt: startAt, EndAt: endAt,
 		GeneratedAt: time.Now(), Findings: []models.LogAnalysisFinding{}, Samples: []string{},
@@ -107,30 +103,21 @@ func AnalyzeWebsiteLogs(site *models.Website, startAt, endAt time.Time, db *sql.
 		_ = db.QueryRow(`SELECT svalue FROM security_settings WHERE skey = 'last_whitelist_update'`).Scan(&report.CrawlerRangesUpdatedAt)
 	}
 
-	var files []string
-	for _, entry := range entries {
-		if entry.IsDir() || !isAnalyzableLogName(entry.Name()) {
-			continue
-		}
-		path := filepath.Join(cleanDir, entry.Name())
-		resolved, resolveErr := filepath.EvalSymlinks(path)
-		if resolveErr != nil || !isPathWithinRoot(cleanDir, resolved) {
-			continue
-		}
-		files = append(files, resolved)
-	}
-	sortLogFilesNewestFirst(files)
+	report.Timing = &models.LogTimingReport{}
+	acc.timing.init(report.Timing)
 	for _, path := range files {
 		if report.BytesScanned >= logAnalysisMaxBytes {
 			report.Truncated = true
 			break
 		}
 		if err := acc.scanFile(path, startAt, endAt); err != nil {
+			report.Truncated = true
 			continue
 		}
 		report.FilesScanned++
 	}
 
+	acc.timing.finish()
 	report.UniqueIPs = len(acc.uniqueIPs)
 	report.StatusCodes = sortedCounts(acc.status, 0)
 	report.HourlyRequests = sortedNamedCounts(acc.hourly)
@@ -166,7 +153,12 @@ func isRotatedLogName(base, name string) bool {
 		return true
 	}
 	if strings.HasPrefix(suffix, base+"-") {
-		_, err := time.Parse("2006-01-02", strings.TrimPrefix(suffix, base+"-"))
+		value := strings.TrimPrefix(suffix, base+"-")
+		if len(value) == 14 {
+			_, err := time.Parse("20060102150405", value)
+			return err == nil
+		}
+		_, err := time.Parse("2006-01-02", value)
 		return err == nil
 	}
 	return false
@@ -185,66 +177,62 @@ func sortLogFilesNewestFirst(files []string) {
 
 func (a *logAnalysisAccumulator) scanFile(path string, startAt, endAt time.Time) error {
 	a.lastLineTime = time.Time{}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	var reader io.Reader = f
-	if strings.HasSuffix(path, ".gz") {
-		gz, err := gzip.NewReader(f)
-		if err != nil {
-			return err
-		}
-		defer gz.Close()
-		reader = gz
-	}
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	base := filepath.Base(path)
-	for scanner.Scan() {
-		line := scanner.Text()
+	return scanLogFile(path, func(line string) bool {
 		a.report.BytesScanned += int64(len(line) + 1)
 		a.report.LinesScanned++
 		if a.report.BytesScanned > logAnalysisMaxBytes {
 			a.report.Truncated = true
-			return nil
+			return false
 		}
 		if strings.HasPrefix(base, "access.log") || strings.HasPrefix(base, "wp-security.log") {
 			a.consumeAccess(line, strings.HasPrefix(base, "wp-security.log"), startAt, endAt)
 		} else {
 			a.consumeError(line, base, startAt, endAt)
 		}
-	}
-	return scanner.Err()
+		return true
+	})
 }
 
 func (a *logAnalysisAccumulator) consumeAccess(line string, security bool, startAt, endAt time.Time) {
-	m := combinedLogPattern.FindStringSubmatch(line)
-	if len(m) != 7 {
+	r, valid := parseAccess(line)
+	if !valid {
+		if !security {
+			a.report.Timing.Missed++
+		}
 		return
 	}
-	stamp, err := time.Parse("02/Jan/2006:15:04:05 -0700", m[2])
-	if err != nil || stamp.Before(startAt) || stamp.After(endAt) {
+	stamp := r.Time
+	if stamp.Before(startAt) || stamp.After(endAt) {
 		return
 	}
 	a.report.LinesInRange++
-	a.recordSuspiciousClientIP(line, m, stamp)
+	if r.IP != "" {
+		a.recordSuspiciousClientIP(line, r, stamp)
+	}
 	if security {
 		a.report.SecurityRequestCount++
-		a.classifyBot(m[6], m[1], m[2]+"|"+m[1]+"|"+m[4]+"|"+m[6])
+		a.classifyBot(r.UA, r.IP, r.requestKey())
 		return
 	}
 	a.report.AccessRequests++
-	ip, path, code, ua := m[1], normalizeLogPath(m[4]), m[5], m[6]
-	a.uniqueIPs[ip] = struct{}{}
-	a.ips[ip]++
-	a.paths[path]++
+	ip, path, code, ua := r.IP, normalizeLogPath(r.Path), strconv.Itoa(r.Status), r.UA
+
+	a.timing.record(r)
+	if ip != "" {
+		a.uniqueIPs[ip] = struct{}{}
+		a.ips[ip]++
+		if path != "" {
+			a.paths[path]++
+		}
+	}
 	a.status[code]++
 	a.hourly[stamp.Format("2006-01-02 15:00")]++
-	category := classifyLogTraffic(m[3], m[4], code, ua, ip, a.botChecker)
-	a.trafficCounts[category]++
-	a.trafficIPs[category][ip] = struct{}{}
+	if ip != "" {
+		category := classifyLogTraffic(r.Method, r.Path, code, ua, ip, a.botChecker)
+		a.trafficCounts[category]++
+		a.trafficIPs[category][ip] = struct{}{}
+	}
 	if strings.HasPrefix(code, "5") {
 		a.fiveXX++
 		if len(a.fiveXXLines) < logAnalysisMaxSamples {
@@ -255,21 +243,23 @@ func (a *logAnalysisAccumulator) consumeAccess(line string, security bool, start
 	if code == "404" {
 		a.notFound++
 	}
-	a.classifyBot(ua, ip, m[2]+"|"+ip+"|"+m[4]+"|"+ua)
+	if ip != "" {
+		a.classifyBot(ua, ip, r.requestKey())
+	}
 }
 
-func (a *logAnalysisAccumulator) recordSuspiciousClientIP(line string, match []string, stamp time.Time) {
+func (a *logAnalysisAccumulator) recordSuspiciousClientIP(line string, r accessRecord, stamp time.Time) {
 	peer := accessLogPeer(line)
-	if len(match) != 7 || !suspiciousClientIPAttribution(match[1], peer) {
+	if !suspiciousClientIPAttribution(r.IP, peer) {
 		return
 	}
-	key := match[2] + "|" + match[1] + "|" + match[4] + "|" + match[6] + "|" + peer
+	key := r.requestKey() + "|" + peer
 	if _, exists := a.ipAttributionRequests[key]; exists {
 		return
 	}
 	a.ipAttributionRequests[key] = struct{}{}
 	a.report.SuspiciousClientIPCount++
-	a.addSample(fmt.Sprintf("%s client=%s peer=%s %s", stamp.Format(time.RFC3339), maskIP(match[1]), maskIP(peer), normalizeLogPath(match[4])))
+	a.addSample(fmt.Sprintf("%s client=%s peer=%s %s", stamp.Format(time.RFC3339), maskIP(r.IP), maskIP(peer), normalizeLogPath(r.Path)))
 }
 
 func (a *logAnalysisAccumulator) consumeError(line, base string, startAt, endAt time.Time) {
@@ -285,6 +275,8 @@ func (a *logAnalysisAccumulator) consumeError(line, base string, startAt, endAt 
 	a.report.LinesInRange++
 	lower := strings.ToLower(line)
 	switch {
+	case strings.HasPrefix(base, "error.log") && a.report.SiteID < 0:
+		a.report.NginxErrorCount++
 	case strings.HasPrefix(base, "php-slow.log") && ok:
 		a.report.SlowRequestCount++
 	case strings.Contains(lower, "fatal error") || strings.Contains(lower, "uncaught ") || strings.Contains(lower, "parse error") || strings.Contains(lower, "allowed memory size"):
@@ -495,22 +487,7 @@ func BuildLogAnalysisPrompt(report *models.LogAnalysisReport) (string, string, e
 	if report == nil {
 		return "", "", fmt.Errorf("log analysis report is empty")
 	}
-	copyReport := *report
-	copyReport.TopIPs = append([]models.LogAnalysisCount(nil), report.TopIPs...)
-	for i := range copyReport.TopIPs {
-		copyReport.TopIPs[i].Name = maskIP(copyReport.TopIPs[i].Name)
-	}
-	copyReport.Samples = append([]string(nil), report.Samples...)
-	for i := range copyReport.Samples {
-		copyReport.Samples[i] = sanitizeLogAnalysisAIText(copyReport.Samples[i])
-	}
-	copyReport.Findings = append([]models.LogAnalysisFinding(nil), report.Findings...)
-	for i := range copyReport.Findings {
-		copyReport.Findings[i].Evidence = append([]string(nil), report.Findings[i].Evidence...)
-		for j := range copyReport.Findings[i].Evidence {
-			copyReport.Findings[i].Evidence[j] = sanitizeLogAnalysisAIText(copyReport.Findings[i].Evidence[j])
-		}
-	}
+	copyReport := sanitizeLogReportForAI(report)
 	data, err := json.Marshal(copyReport)
 	if err != nil {
 		return "", "", err
@@ -528,6 +505,7 @@ func sanitizeLogAnalysisAIText(value string) string {
 }
 
 func sanitizeLogAnalysisAITextKeepingIPs(value string) string {
+	value = logQueryPattern.ReplaceAllString(value, "?[redacted]")
 	value = logAnalysisSecretPattern.ReplaceAllString(value, "$1$2[redacted]")
 	value = logAnalysisWebRootPattern.ReplaceAllString(value, "/site")
 	return value

@@ -41,6 +41,9 @@ type wpCoreUpdateWorkerLifecycle interface {
 type wpCoreUpdateWorkerFactory func(*config.Config) (wpCoreUpdateWorkerLifecycle, error)
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "app" {
+		os.Exit(executor.RegistrationCLI(os.Args[2:]))
+	}
 	configPath := flag.String("config", "/www/server/panel/config.json", "配置文件路径")
 	resetPass := flag.String("passwd", "", "重置管理员密码（8位以上）")
 	resetAdmin := flag.Bool("reset-admin", false, "一键重置管理员账号密码")
@@ -436,6 +439,10 @@ func main() {
 		// 异步补装不应排在维护窗口启动恢复之前。
 		executor.GoSafe(executor.EnsurePHPExifExtension)
 		executor.GoSafe(executor.EnsureImageBatchBinaries)
+		if err := executor.ProtectSiteRuntimeFiles(cfg); err != nil {
+			log.Printf("站点配置与日志权限检查未完成: %v", err)
+		}
+		executor.GoSafe(executor.RefreshRuntimeSnapshots)
 		aiDevelopmentService := executor.NewAIDevelopmentAccessService(database.GetDB())
 		if err := aiDevelopmentService.ReconcilePending(context.Background()); err != nil {
 			log.Printf("AI 开发授权中间状态恢复失败（相关网站将继续保持操作门禁）: %v", err)
@@ -528,6 +535,11 @@ func main() {
 
 	executor.InitQueue(cfg)
 	log.Println("任务队列初始化完成")
+	if registration, err := executor.StartRegistration(); err != nil {
+		log.Printf("应用登记不可用: %v", err)
+	} else {
+		defer registration.Close()
+	}
 	var inventoryWorker *executor.WPInventoryWorker
 	var inventoryScheduler *executor.WPInventoryScheduler
 	var coreUpdateWorker wpCoreUpdateWorkerLifecycle
@@ -577,7 +589,11 @@ func main() {
 	if err := executor.EnsureLogMap(); err != nil {
 		log.Printf("Nginx 日志 map 配置跳过: %v", err)
 	}
-	executor.EnsureAllSiteLogrotateConfigs()
+
+	if err := executor.ImportProxyLogHistory(); err != nil {
+		log.Printf("迁移反代日志历史失败: %v", err)
+	}
+	executor.GoSafe(executor.RunSiteLogRotation)
 	if err := executor.EnsureNginxBannedIPsConfig(); err != nil {
 		log.Printf("Nginx 黑名单初始化失败: %v", err)
 	}

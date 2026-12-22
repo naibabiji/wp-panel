@@ -36,13 +36,7 @@ server {
     root {{.WebRoot}};
     index index.php index.html index.htm;
 
-    {{if eq .AccessLogMode "full"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_hc_loggable;
-	    {{else if eq .AccessLogMode "error_only"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_loggable;
-	    {{else}}
-	    access_log off;
-	    {{end}}
+` + siteLogTemplate + `
 
     {{if .FCacheEnabled}}
     set $wp_skip_cache 0;
@@ -134,6 +128,7 @@ server {
     set $wp_cache_ver "{{.FCacheKey}}";
 
     root {{.WebRoot}};
+` + siteLogTemplate + `
     add_header Cache-Control "no-store, no-cache, max-age=0, must-revalidate" always;
 
     location ^~ /.well-known/acme-challenge/ {
@@ -190,13 +185,7 @@ server {
     root {{.WebRoot}};
     index index.php index.html index.htm;
 
-    {{if eq .AccessLogMode "full"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_hc_loggable;
-	    {{else if eq .AccessLogMode "error_only"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_loggable;
-	    {{else}}
-	    access_log off;
-	    {{end}}
+` + siteLogTemplate + `
 
     {{if .FCacheEnabled}}
     set $wp_skip_cache 0;

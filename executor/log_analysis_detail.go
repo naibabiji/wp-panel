@@ -1,16 +1,15 @@
 package executor
 
 import (
-	"bufio"
-	"compress/gzip"
 	"database/sql"
 	"fmt"
-	"io"
+
 	"net"
-	"os"
+
 	"path/filepath"
 	"strconv"
 	"strings"
+
 	"time"
 
 	"github.com/naibabiji/wp-panel/models"
@@ -20,7 +19,7 @@ const logAnalysisDetailMaxPageSize = 100
 
 // AnalyzeWebsiteLogDetails rescans access logs for one drill-down dimension.
 func AnalyzeWebsiteLogDetails(site *models.Website, startAt, endAt time.Time, db *sql.DB, kind, value string, page, pageSize int) (*models.LogAnalysisDetail, error) {
-	if site == nil || site.ID <= 0 || !startAt.Before(endAt) || endAt.Sub(startAt) > 7*24*time.Hour {
+	if site == nil || site.ID == 0 || (site.ID < 0) != (site.SiteType == "proxy") || !startAt.Before(endAt) || endAt.Sub(startAt) > 7*24*time.Hour {
 		return nil, fmt.Errorf("invalid log analysis detail request")
 	}
 	if kind != "status" && kind != "path" && kind != "bot" && kind != "ip" && kind != "category" {
@@ -51,27 +50,12 @@ func AnalyzeWebsiteLogDetails(site *models.Website, startAt, endAt time.Time, db
 		pageSize = 20
 	}
 
-	cleanDir := filepath.Clean(site.LogDir)
-	if !filepath.IsAbs(cleanDir) {
-		return nil, fmt.Errorf("invalid site log directory")
-	}
-	entries, err := os.ReadDir(cleanDir)
+	siteArchiveMu.RLock()
+	defer siteArchiveMu.RUnlock()
+	files, err := analysisFiles(site, true)
 	if err != nil {
-		return nil, fmt.Errorf("read site log directory: %w", err)
+		return nil, err
 	}
-	var files []string
-	for _, entry := range entries {
-		if entry.IsDir() || (!strings.HasPrefix(entry.Name(), "access.log") && !strings.HasPrefix(entry.Name(), "wp-security.log")) || !isAnalyzableLogName(entry.Name()) {
-			continue
-		}
-		path := filepath.Join(cleanDir, entry.Name())
-		resolved, resolveErr := filepath.EvalSymlinks(path)
-		if resolveErr == nil && isPathWithinRoot(cleanDir, resolved) {
-			files = append(files, resolved)
-		}
-	}
-	sortLogFilesNewestFirst(files)
-
 	result := &models.LogAnalysisDetail{Kind: kind, Value: value, Page: page, PageSize: pageSize, Lines: []string{}, SecurityEventRetentionDays: wpSecurityEventRetentionDays, BanHistoryLimit: 300}
 	ips := map[string]int{}
 	paths := map[string]int{}
@@ -88,31 +72,31 @@ func AnalyzeWebsiteLogDetails(site *models.Website, startAt, endAt time.Time, db
 		if bytesScanned >= logAnalysisMaxBytes {
 			break
 		}
-		_ = scanLogAnalysisDetailFile(path, func(line string) bool {
+		_ = scanLogFile(path, func(line string) bool {
 			bytesScanned += int64(len(line) + 1)
 			if bytesScanned > logAnalysisMaxBytes {
 				return false
 			}
-			m := combinedLogPattern.FindStringSubmatch(line)
-			if len(m) != 7 {
+			r, valid := parseAccess(line)
+			stamp := r.Time
+			if !valid || stamp.Before(startAt) || stamp.After(endAt) {
 				return true
 			}
-			stamp, parseErr := time.Parse("02/Jan/2006:15:04:05 -0700", m[2])
-			if parseErr != nil || stamp.Before(startAt) || stamp.After(endAt) {
+			if r.IP == "" && kind != "status" {
 				return true
 			}
 			security := strings.HasPrefix(filepath.Base(path), "wp-security.log")
 			matched := false
 			switch kind {
 			case "status":
-				matched = !security && m[5] == value
+				matched = !security && strconv.Itoa(r.Status) == value
 			case "path":
-				matched = !security && normalizeLogPath(m[4]) == value
+				matched = !security && normalizeLogPath(r.Path) == value
 			case "bot":
-				name, verification := identifySearchBot(checker, m[6], m[1])
+				name, verification := identifySearchBot(checker, r.UA, r.IP)
 				matched = name+":"+verification == value
 				if matched {
-					requestKey := m[2] + "|" + m[1] + "|" + m[4] + "|" + m[6]
+					requestKey := r.requestKey()
 					if _, exists := seenBots[requestKey]; exists {
 						matched = false
 					} else {
@@ -120,19 +104,26 @@ func AnalyzeWebsiteLogDetails(site *models.Website, startAt, endAt time.Time, db
 					}
 				}
 			case "ip":
-				matched = !security && m[1] == value
+				matched = !security && r.IP == value
 			case "category":
-				matched = !security && classifyLogTraffic(m[3], m[4], m[5], m[6], m[1], checker) == value
+				matched = !security && r.IP != "" && classifyLogTraffic(r.Method, r.Path, strconv.Itoa(r.Status), r.UA, r.IP, checker) == value
 			}
 			if matched {
-				normalizedPath := normalizeLogPath(m[4])
-				ips[m[1]]++
-				paths[normalizedPath]++
-				statuses[m[5]]++
-				userAgents[normalizeUserAgent(m[6])]++
-				methods[m[3]]++
+				normalizedPath := normalizeLogPath(r.Path)
+				if r.IP != "" {
+					ips[r.IP]++
+					if normalizedPath != "" {
+						paths[normalizedPath]++
+						ipPathPairs[r.IP+" → "+normalizedPath]++
+					}
+
+					userAgents[normalizeUserAgent(r.UA)]++
+				}
+				statuses[strconv.Itoa(r.Status)]++
+				if r.Method != "" {
+					methods[r.Method]++
+				}
 				hourly[stamp.Format("2006-01-02 15:00")]++
-				ipPathPairs[m[1]+" → "+normalizedPath]++
 				if result.Total >= offset && len(result.Lines) < pageSize {
 					result.Lines = append(result.Lines, sanitizeLogSample(line))
 				}
@@ -211,29 +202,4 @@ func buildLogAnalysisIPDetails(db *sql.DB, siteID int, counts map[string]int, st
 		items = append(items, item)
 	}
 	return items
-}
-
-func scanLogAnalysisDetailFile(path string, consume func(string) bool) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	var reader io.Reader = f
-	if strings.HasSuffix(path, ".gz") {
-		gz, gzipErr := gzip.NewReader(f)
-		if gzipErr != nil {
-			return gzipErr
-		}
-		defer gz.Close()
-		reader = gz
-	}
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		if !consume(scanner.Text()) {
-			break
-		}
-	}
-	return scanner.Err()
 }

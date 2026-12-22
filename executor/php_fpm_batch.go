@@ -41,7 +41,7 @@ func (e *TemplateEngine) applyPHPFPMPoolBatch(plans []phpFPMPoolBatchPlan) (phpF
 	result := phpFPMPoolBatchResult{}
 	prepared := make([]preparedPHPFPMPool, 0, len(plans))
 	for _, plan := range plans {
-		if err := os.MkdirAll(plan.logDir, 0755); err != nil {
+		if err := os.MkdirAll(plan.logDir, 0700); err != nil {
 			return result, fmt.Errorf("%s: 创建日志目录失败: %w", plan.domain, err)
 		}
 		oldContent, oldErr := os.ReadFile(plan.targetPath)
@@ -75,7 +75,7 @@ func (e *TemplateEngine) applyPHPFPMPoolBatch(plans []phpFPMPoolBatchPlan) (phpF
 		if !pool.changed {
 			continue
 		}
-		if err := writePHPFPMPoolFile(pool.targetPath, []byte(pool.configContent), 0644); err != nil {
+		if err := writePHPFPMPoolFile(pool.targetPath, []byte(pool.configContent), 0600); err != nil {
 			if restoreErr := restorePreparedPHPFPMPools(written); restoreErr != nil {
 				return result, fmt.Errorf("%s: 写入 PHP-FPM 配置失败: %v；批量旧配置恢复不完整，需要人工检查: %w", pool.domain, err, restoreErr)
 			}
@@ -155,7 +155,7 @@ func restorePreparedPHPFPMPools(pools []preparedPHPFPMPool) error {
 			continue
 		}
 		if pool.hadOld {
-			if err := writePHPFPMPoolFile(pool.targetPath, pool.oldContent, 0644); err != nil {
+			if err := writePHPFPMPoolFile(pool.targetPath, pool.oldContent, 0600); err != nil {
 				failures = append(failures, fmt.Errorf("%s: 恢复旧 Pool 文件失败: %w", pool.domain, err))
 			}
 		} else if err := removePHPFPMPoolFile(pool.targetPath); err != nil && !os.IsNotExist(err) {

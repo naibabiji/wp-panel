@@ -542,6 +542,12 @@ func TestCreateSiteLogDirCreatesMissingLogs(t *testing.T) {
 	if err := createSiteLogDir(logDir); err != nil {
 		t.Fatalf("createSiteLogDir failed: %v", err)
 	}
+	if info, err := os.Stat(logDir); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("directory is not private", err)
+	}
+	if err := createSiteLogDir(logDir); err == nil {
+		t.Fatal("reused existing directory")
+	}
 	for _, name := range []string{"access.log", "error.log", "wp-security.log", "php-error.log", "php-slow.log"} {
 		if _, err := os.Stat(filepath.Join(logDir, name)); err != nil {
 			t.Fatalf("%s should exist: %v", name, err)

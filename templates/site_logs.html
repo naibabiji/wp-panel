@@ -1,0 +1,181 @@
+{{define "site_log_modes"}}
+<option value="basic">{{t .Lang "proxy.log_basic"}}</option>
+<option value="error_only">{{t .Lang "website.access_log_error_only"}}</option>
+<option value="full">{{t .Lang "website.access_log_full"}}</option>
+<option value="off">{{t .Lang "website.access_log_off"}}</option>
+<option value="detail" hidden>{{t .Lang "proxy.log_detail"}}</option>
+{{end}}
+{{define "site_logs"}}
+<div class="mt-6">
+        <div class="card">
+            <h3 class="text-lg font-semibold text-white mb-4">{{t .Lang "website.site_logs"}}</h3>
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+                <button @click="selectLogType('access')" :class="logType === 'access' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.access_log"}}</button>
+                <button @click="selectLogType('error')" :class="logType === 'error' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.error_log"}}</button>
+                <button x-show="site?.site_type === 'wordpress'" @click="selectLogType('security')" :class="logType === 'security' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.security_log"}}</button>
+                <button @click="fetchLogs()" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.refresh"}}</button>
+                <button @click="clearLogs()" class="text-sm py-1 px-3 rounded" style="background-color: #7f1d1d; color: #fca5a5;">{{t .Lang "website.clear"}}</button>
+                <button @click="logFullscreen = true" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.fullscreen"}}</button>
+                <button @click="downloadLogFile(currentLogFilename())" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.download_current_full_log"}}</button>
+				<a :href="(document.body.dataset.panelPrefix || '') + '/log-analysis?site_id=' + site.id" class="text-sm py-1 px-3 rounded inline-block" style="background-color: #14532d; color: #86efac;">{{t .Lang "website.analyze_logs"}}</a>
+                <select x-show="logType === 'access'" class="input-field w-28 text-sm py-1" x-model="accessLogMode" @change="setAccessLogMode($event.target.value)">
+                    {{template "site_log_modes" .}}
+                </select>
+                <template x-if="logType === 'error'">
+                    <label class="flex items-center gap-2 text-sm">
+                        <input type="checkbox" :checked="proxyViewer ? site.config.error_log : site.nginx_error_log === 1" @change="setErrorLog($el)">
+                        {{t .Lang "proxy.native_error"}}
+                    </label>
+                </template>
+                <select x-model.number="logLineLimit" @change="fetchLogs()" class="input-field w-28 text-sm py-1">
+                    <option value="200">{{t .Lang "website.recent_200_lines"}}</option>
+                    <option value="1000">{{t .Lang "website.recent_1000_lines"}}</option>
+                    <option value="5000">{{t .Lang "website.recent_5000_lines"}}</option>
+                </select>
+                <div class="flex items-center gap-1 text-sm text-gray-400 whitespace-nowrap">
+                    <span>{{t .Lang "website.keep"}}</span>
+                    <input type="number" x-model.number="logRetentionDays" @change="saveLogRetention()" class="input-field w-16 text-sm py-1 text-center" min="1" max="365">
+                    <span>{{t .Lang "website.days"}}</span>
+                </div>
+            </div>
+            <p x-show="logType === 'error'" class="text-xs text-amber-200 mb-3">{{t .Lang "proxy.native_hint"}}</p>
+            <p x-show="logType === 'access'" class="text-xs text-gray-400 mb-3">{{t .Lang "proxy.log_help"}}</p>
+            <p class="text-xs text-gray-500 mb-3">{{t .Lang "website.log_preview_help"}}</p>
+            <pre x-ref="logPreview" x-text="logContent" class="w-full rounded p-3 text-xs font-mono overflow-auto" style="background-color: #0f172a; border: 1px solid #334155; color: #94a3b8; max-height: 400px; white-space: pre-wrap; word-break: break-all;"></pre>
+            <div class="mt-4">
+                <div class="flex items-center justify-between mb-2">
+                    <h4 class="text-sm font-medium text-white">{{t .Lang "website.history_log_download"}}</h4>
+                    <button @click="fetchLogFiles()" class="text-xs py-1 px-2 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.refresh_list"}}</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr>
+                                <th class="table-header">{{t .Lang "website.file"}}</th>
+                                <th class="table-header">{{t .Lang "website.size"}}</th>
+                                <th class="table-header">{{t .Lang "website.modified_at"}}</th>
+                                <th class="table-header">{{t .Lang "website.status"}}</th>
+                                <th class="table-header text-right">{{t .Lang "website.actions"}}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="file in logFiles" :key="file.name">
+                                <tr class="table-row">
+                                    <td class="table-cell font-mono text-xs" x-text="file.name"></td>
+                                    <td class="table-cell" x-text="formatBytes(file.size || 0)"></td>
+                                    <td class="table-cell" x-text="fmtTime(file.modified_at)"></td>
+                                    <td class="table-cell">
+                                        <span x-show="file.current" class="badge-success">{{t .Lang "website.current"}}</span>
+                                        <span x-show="!file.current && file.compressed" class="badge-info">{{t .Lang "website.compressed"}}</span>
+                                        <span x-show="!file.current && !file.compressed" class="badge-warning">{{t .Lang "website.rotated"}}</span>
+                                    </td>
+                                    <td class="table-cell text-right">
+                                        <button @click="downloadLogFile(file.name)" class="btn-primary text-xs py-1 px-2">{{t .Lang "website.download"}}</button>
+                                    </td>
+                                </tr>
+                            </template>
+                            <tr x-show="logFiles.length === 0">
+                                <td colspan="5" class="table-cell text-center text-gray-500 py-4">{{t .Lang "website.no_downloadable_logs"}}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 日志全屏弹窗 -->
+    <div x-show="logFullscreen" class="fixed inset-0 bg-black bg-opacity-90 flex flex-col z-50" @keydown.escape.window="logFullscreen = false">
+        <div class="flex items-center justify-between px-6 py-3 border-b border-gray-700">
+            <div class="flex items-center space-x-4 text-sm">
+                <span class="text-white font-semibold" x-text="logType === 'access' ? t('website.log_type_access') : (logType === 'security' ? t('website.log_type_security') : t('website.log_type_error'))"></span>
+                <button @click="selectLogType('access')" :class="logType === 'access' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.log_type_access"}}</button>
+                <button @click="selectLogType('error')" :class="logType === 'error' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.log_type_error"}}</button>
+                <button x-show="site?.site_type === 'wordpress'" @click="selectLogType('security')" :class="logType === 'security' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.log_type_security"}}</button>
+                <button @click="fetchLogs()" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.refresh"}}</button>
+                <select x-model.number="logLineLimit" @change="fetchLogs()" class="input-field w-28 text-sm py-1">
+                    <option value="200">{{t .Lang "website.log_last_200"}}</option>
+                    <option value="1000">{{t .Lang "website.log_last_1000"}}</option>
+                    <option value="5000">{{t .Lang "website.log_last_5000"}}</option>
+                </select>
+                <button @click="downloadLogFile(currentLogFilename())" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.download_current_log"}}</button>
+            </div>
+            <button @click="logFullscreen = false" class="text-gray-400 hover:text-white text-2xl leading-none">&times;</button>
+        </div>
+        <pre x-ref="fullLogPreview" x-text="logContent" class="flex-1 w-full p-6 text-xs font-mono overflow-auto" style="background-color: #0a0e14; color: #94a3b8; white-space: pre-wrap; word-break: break-all;"></pre>
+    </div>
+{{end}}
+
+{{define "site_log_script"}}
+<script>
+function siteLogViewer(base) {
+    return {
+        proxyViewer: base === '/proxy/sites',
+        previewRequest: 0, filesRequest: 0,
+        logType: 'access',
+        logContent: '',
+        logLineLimit: 200,
+        logFiles: [],
+        logFullscreen: false,
+        async fetchLogs() {
+            if (!this.site) return;
+            try {
+                const ticket = ++this.previewRequest;
+                const url = base + '/' + this.site.id + '/logs?type=' + this.logType + '&lines=' + encodeURIComponent(this.logLineLimit || 200);
+                const r = await api(url);
+                if (r.success && ticket === this.previewRequest) {
+                    // Keep Nginx error continuations with their timestamped entry.
+                    const separator = this.logType === 'error'
+                        ? /\r?\n(?=\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} )/
+                        : /\r?\n/;
+                    this.logContent = r.data.content.split(separator).reverse().join('\n');
+                    this.$nextTick(() => {
+                        this.$refs.logPreview?.scrollTo(0, 0);
+                        this.$refs.fullLogPreview?.scrollTo(0, 0);
+                    });
+                }
+            } catch(e) { showToast(t('website.load_logs_failed', { error: e.message }), 'error'); }
+        },
+        async fetchLogFiles() {
+            if (!this.site) return;
+            try {
+                const ticket = ++this.filesRequest;
+                const r = await api(base + '/' + this.site.id + '/log-files?type=' + this.logType);
+                if (r.success && ticket === this.filesRequest) {
+                    this.logFiles = r.data.files || [];
+                }
+            } catch(e) { showToast(t('website.load_log_files_failed', { error: e.message }), 'error'); }
+        },
+        selectLogType(type) {
+            this.logType = type;
+            this.logContent = '';
+            this.logFiles = [];
+            this.fetchLogs();
+            this.fetchLogFiles();
+        },
+        currentLogFilename() {
+            if (this.logType === 'error') return 'error.log';
+            if (this.logType === 'security') return 'wp-security.log';
+            return 'access.log';
+        },
+        downloadLogFile(filename) {
+            if (!this.site || !filename) return;
+            const prefix = document.body.dataset.panelPrefix || '';
+            window.open(prefix + '/api' + base + '/' + this.site.id + '/logs/download?type=' + encodeURIComponent(this.logType) + '&file=' + encodeURIComponent(filename));
+        },
+        async clearLogs() {
+            const kind = this.logType;
+            const label = this.logType === 'error' ? t('website.log_type_error') : (this.logType === 'security' ? t('website.log_type_security') : t('website.log_type_access'));
+            if (!await confirmModal(t('website.confirm_clear_logs', { label }))) return;
+            try {
+                const r = await api(base + '/' + this.site.id + '/logs?type=' + kind, { method: 'DELETE' });
+                if (r.success) {
+                    showToast(t('website.logs_cleared'), 'success');
+                    if (kind === this.logType) this.selectLogType(kind);
+                }
+            } catch(e) { showToast(t('website.operation_failed_with_error', { error: e.message }), 'error'); }
+        },
+    };
+}
+</script>
+{{end}}

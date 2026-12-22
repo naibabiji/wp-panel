@@ -124,7 +124,7 @@ func (h *AIDevelopmentAccessHandler) Enable(c *gin.Context) {
 	service := executor.NewAIDevelopmentAccessService(database.GetDB())
 	if err := service.Enable(c.Request.Context(), websiteAIDevelopmentSite(site), credential.PublicKey, credential.Fingerprint, sessionUsername(c), req.Force, req.RepairSSH, true); err != nil {
 		log.Printf("开启 AI 开发访问失败 site=%d force=%v: %v", site.ID, req.Force, err)
-		if !req.Force && errors.Is(err, executor.ErrAIDevelopmentSiteBusy) {
+		if errors.Is(err, executor.ErrAIDevelopmentSiteBusy) && (!req.Force || !sshRepaired) {
 			c.JSON(http.StatusConflict, models.ErrorResponseWithCode(
 				"ai_development_site_busy",
 				i18n.TE(c.Request, "ai_development.enable_failed_busy"),
@@ -406,6 +406,8 @@ func buildAIDevelopmentProjectInstructions(domain, siteType, webRoot string) str
 This package connects to %[2]s. Website files remain on the server at %[3]s.
 
 ## Start here
+
+For Nginx and PHP settings, read the private server-side ~/WP-PANEL-RUNTIME.conf snapshot. It includes this site’s custom rules and selected global settings. Propose changes for the administrator to apply in WP Panel.
 
 Run the SSH self-check below. Then read ~/WP-PANEL-AI-HANDOFF.md on the server and confirm the site and WebRoot. When the task involves WP Panel settings or server-level behavior, read ~/WP-PANEL-CAPABILITIES.md before acting or recommending a panel workflow.
 

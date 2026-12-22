@@ -30,7 +30,7 @@
                     <a :href="(document.body.dataset.panelPrefix || '') + '/files?site_id=' + site.id" class="text-sm py-1.5 px-3 rounded ml-2 inline-block" style="background-color: #1e3a5f; color: #93c5fd;">{{t .Lang "nav.files"}}</a>
                     <a :href="(document.body.dataset.panelPrefix || '') + '/databases/' + site.id" class="text-sm py-1.5 px-3 rounded ml-2 inline-block" style="background-color: #1e3a5f; color: #93c5fd;">{{t .Lang "nav.databases"}}</a>
                     <a :href="(document.body.dataset.panelPrefix || '') + '/ai-diagnostics?site_id=' + site.id" class="text-sm py-1.5 px-3 rounded ml-2 inline-block" style="background-color: #14532d; color: #86efac;">{{t .Lang "nav.ai_diagnostics"}}</a>
-                    <button @click="aiDevelopmentModalOpen = true; fetchAIDevelopment()" class="text-sm py-1.5 px-3 rounded ml-2" style="background-color: #581c87; color: #e9d5ff;">{{t .Lang "ai_development.title"}}</button>
+                    <button @click="aiBusyFailed = false; aiDevelopmentModalOpen = true; refreshFPMQueue(); fetchAIDevelopment()" class="text-sm py-1.5 px-3 rounded ml-2" style="background-color: #581c87; color: #e9d5ff;">{{t .Lang "ai_development.title"}}</button>
                 </div>
                 <div>
                     <dt class="text-sm text-gray-400">{{t .Lang "website.status"}}</dt>
@@ -38,6 +38,15 @@
                         <span :class="site.status === 'active' ? 'badge-success' : 'badge-warning'" x-text="site.status === 'active' ? t('website.status_running') : (site.status === 'migrated' ? t('website.status_migrated') : (site.status === 'deleting' ? t('website.status_deleting') : t('website.status_paused')))"></span>
                         <span x-show="aiAccess.status !== 'disabled'" class="text-xs px-2 py-1 rounded bg-purple-900/60 text-purple-200">{{t .Lang "ai_development.active_badge"}}</span>
                         <button x-show="site.status === 'migrated'" @click="restoreMigrated()" class="text-sm text-blue-400 hover:text-blue-300" x-text="t('website.restore_migrated_detail')"></button>
+                    </dd>
+                </div>
+                <div>
+                    <dt class="text-sm text-gray-400">PHP-FPM · {{t .Lang "website.fpm_queue"}}</dt>
+                    <dd class="text-sm" :class="fpmQueue?.congested ? 'text-yellow-300' : 'text-gray-200'">
+                        <span x-text="fpmQueue?.available ? fpmQueue.pending + ' / ' + fpmQueue.capacity : t('website.fpm_unknown')"></span>
+                        <span x-show="fpmQueue?.workers != null"> · {{t .Lang "website.fpm_workers"}} <span x-text="fpmQueue?.workers + ' / ' + (fpmQueue?.max_workers || '—')"></span></span>
+                        <span x-show="fpmQueue?.server_cpu != null"> · {{t .Lang "website.fpm_cpu"}} <span x-text="fpmQueue?.server_cpu?.toFixed(1) + '%'"></span></span>
+                        <p x-show="fpmQueue?.congested" class="mt-1">{{t .Lang "website.fpm_congested"}}</p>
                     </dd>
                 </div>
                 <div><dt class="text-sm text-gray-400">{{t .Lang "website.type"}}</dt><dd class="text-white" x-text="site.site_type === 'php' ? t('website.generic_php_site') : 'WordPress'"></dd></div>
@@ -440,99 +449,7 @@ location ^~ /api/ {
         </div>
     </div>
 
-    <!-- Row 3: 网站日志 -->
-    <div class="mt-6">
-        <div class="card">
-            <h3 class="text-lg font-semibold text-white mb-4">{{t .Lang "website.site_logs"}}</h3>
-            <div class="flex flex-wrap items-center gap-2 mb-3">
-                <button @click="selectLogType('access')" :class="logType === 'access' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.access_log"}}</button>
-                <button @click="selectLogType('error')" :class="logType === 'error' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.error_log"}}</button>
-                <button x-show="site.site_type === 'wordpress'" @click="selectLogType('security')" :class="logType === 'security' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.security_log"}}</button>
-                <button @click="fetchLogs()" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.refresh"}}</button>
-                <button @click="clearLogs()" class="text-sm py-1 px-3 rounded" style="background-color: #7f1d1d; color: #fca5a5;">{{t .Lang "website.clear"}}</button>
-                <button @click="logFullscreen = true" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.fullscreen"}}</button>
-                <button @click="downloadLogFile(currentLogFilename())" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.download_current_full_log"}}</button>
-				<a :href="(document.body.dataset.panelPrefix || '') + '/log-analysis?site_id=' + site.id" class="text-sm py-1 px-3 rounded inline-block" style="background-color: #14532d; color: #86efac;">{{t .Lang "website.analyze_logs"}}</a>
-                <select @change="setAccessLogMode($event.target.value)" x-model="accessLogMode" x-show="logType === 'access'" class="input-field w-28 text-sm py-1">
-                    <option value="off">{{t .Lang "website.access_log_off"}}</option>
-                    <option value="error_only">{{t .Lang "website.access_log_error_only"}}</option>
-                    <option value="full">{{t .Lang "website.access_log_full"}}</option>
-                </select>
-                <select x-model.number="logLineLimit" @change="fetchLogs()" class="input-field w-28 text-sm py-1">
-                    <option value="200">{{t .Lang "website.recent_200_lines"}}</option>
-                    <option value="1000">{{t .Lang "website.recent_1000_lines"}}</option>
-                    <option value="5000">{{t .Lang "website.recent_5000_lines"}}</option>
-                </select>
-                <div class="flex items-center gap-1 text-sm text-gray-400 whitespace-nowrap">
-                    <span>{{t .Lang "website.keep"}}</span>
-                    <input type="number" x-model.number="logRetentionDays" @change="saveLogRetention()" class="input-field w-16 text-sm py-1 text-center" min="0" max="365">
-                    <span>{{t .Lang "website.days"}}</span>
-                </div>
-            </div>
-            <p class="text-xs text-gray-500 mb-3">{{t .Lang "website.log_preview_help"}}</p>
-            <pre x-text="logContent" class="w-full rounded p-3 text-xs font-mono overflow-auto" style="background-color: #0f172a; border: 1px solid #334155; color: #94a3b8; max-height: 400px; white-space: pre-wrap; word-break: break-all;"></pre>
-            <div class="mt-4">
-                <div class="flex items-center justify-between mb-2">
-                    <h4 class="text-sm font-medium text-white">{{t .Lang "website.history_log_download"}}</h4>
-                    <button @click="fetchLogFiles()" class="text-xs py-1 px-2 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.refresh_list"}}</button>
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead>
-                            <tr>
-                                <th class="table-header">{{t .Lang "website.file"}}</th>
-                                <th class="table-header">{{t .Lang "website.size"}}</th>
-                                <th class="table-header">{{t .Lang "website.modified_at"}}</th>
-                                <th class="table-header">{{t .Lang "website.status"}}</th>
-                                <th class="table-header text-right">{{t .Lang "website.actions"}}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <template x-for="file in logFiles" :key="file.name">
-                                <tr class="table-row">
-                                    <td class="table-cell font-mono text-xs" x-text="file.name"></td>
-                                    <td class="table-cell" x-text="formatBytes(file.size || 0)"></td>
-                                    <td class="table-cell" x-text="fmtTime(file.modified_at)"></td>
-                                    <td class="table-cell">
-                                        <span x-show="file.current" class="badge-success">{{t .Lang "website.current"}}</span>
-                                        <span x-show="!file.current && file.compressed" class="badge-info">{{t .Lang "website.compressed"}}</span>
-                                        <span x-show="!file.current && !file.compressed" class="badge-warning">{{t .Lang "website.rotated"}}</span>
-                                    </td>
-                                    <td class="table-cell text-right">
-                                        <button @click="downloadLogFile(file.name)" class="btn-primary text-xs py-1 px-2">{{t .Lang "website.download"}}</button>
-                                    </td>
-                                </tr>
-                            </template>
-                            <tr x-show="logFiles.length === 0">
-                                <td colspan="5" class="table-cell text-center text-gray-500 py-4">{{t .Lang "website.no_downloadable_logs"}}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- 日志全屏弹窗 -->
-    <div x-show="logFullscreen" class="fixed inset-0 bg-black bg-opacity-90 flex flex-col z-50" @keydown.escape.window="logFullscreen = false">
-        <div class="flex items-center justify-between px-6 py-3 border-b border-gray-700">
-            <div class="flex items-center space-x-4 text-sm">
-                <span class="text-white font-semibold" x-text="logType === 'access' ? t('website.log_type_access') : (logType === 'security' ? t('website.log_type_security') : t('website.log_type_error'))"></span>
-                <button @click="selectLogType('access')" :class="logType === 'access' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.log_type_access"}}</button>
-                <button @click="selectLogType('error')" :class="logType === 'error' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.log_type_error"}}</button>
-                <button x-show="site.site_type === 'wordpress'" @click="selectLogType('security')" :class="logType === 'security' ? 'text-white border-b-2 border-blue-400' : 'text-gray-400 hover:text-white'" class="px-3 py-1 text-sm font-medium">{{t .Lang "website.log_type_security"}}</button>
-                <button @click="fetchLogs()" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.refresh"}}</button>
-                <select x-model.number="logLineLimit" @change="fetchLogs()" class="input-field w-28 text-sm py-1">
-                    <option value="200">{{t .Lang "website.log_last_200"}}</option>
-                    <option value="1000">{{t .Lang "website.log_last_1000"}}</option>
-                    <option value="5000">{{t .Lang "website.log_last_5000"}}</option>
-                </select>
-                <button @click="downloadLogFile(currentLogFilename())" class="text-sm py-1 px-3 rounded text-gray-400 hover:text-white" style="background-color: #1e293b; border: 1px solid #334155;">{{t .Lang "website.download_current_log"}}</button>
-            </div>
-            <button @click="logFullscreen = false" class="text-gray-400 hover:text-white text-2xl leading-none">&times;</button>
-        </div>
-        <pre x-text="logContent" class="flex-1 w-full p-6 text-xs font-mono overflow-auto" style="background-color: #0a0e14; color: #94a3b8; white-space: pre-wrap; word-break: break-all;"></pre>
-    </div>
+    {{template "site_logs" .}}
 
     <!-- ============================================================ -->
     <!-- Modals -->
@@ -545,6 +462,7 @@ location ^~ /api/ {
                 <div>
                     <h3 class="text-lg font-semibold text-white">{{t .Lang "ai_development.title"}}</h3>
                     <p class="text-sm text-gray-400 mt-1">{{t .Lang "ai_development.description"}}</p>
+                    <p class="text-sm text-gray-400 mt-1">{{t .Lang "ai_development.runtime_help"}}</p>
                 </div>
                 <div class="flex items-center gap-3">
                     <span class="text-xs px-2 py-1 rounded" :class="aiAccess.enabled ? 'bg-red-900/50 text-red-200' : 'bg-gray-800 text-gray-400'" x-text="aiAccess.enabled ? t('ai_development.enabled') : t('ai_development.disabled_status')"></span>
@@ -557,6 +475,13 @@ location ^~ /api/ {
                 <p class="mt-2 text-xs text-gray-400">{{t .Lang "ai_development.processing_help"}}</p>
             </div>
             <div x-show="!aiAccess.loading && !aiAccess.busy && !aiAccess.enabled && aiAccess.status === 'disabled'" class="space-y-4">
+                <div x-show="fpmQueue?.congested || aiBusyFailed" class="rounded border border-yellow-700 p-3 text-sm text-yellow-300" role="alert">
+                    <p x-show="aiBusyFailed">{{t .Lang "ai_development.force_busy"}}</p>
+                    <p x-show="fpmQueue?.available">{{t .Lang "website.fpm_queue"}} <span x-text="fpmQueue?.pending + ' / ' + fpmQueue?.capacity"></span></p>
+                    <p x-show="fpmQueue?.congested">{{t .Lang "website.fpm_congested"}}</p>
+                    <p class="mt-1">{{t .Lang "ai_development.restart_hint"}}</p>
+                    <a href="/{{.RandomSuffix}}/software" target="_blank" rel="noopener" class="underline">{{t .Lang "nav.software"}} ↗</a>
+                </div>
                 <div class="rounded border border-red-800 bg-red-950/40 p-4 text-sm text-red-100">
                     <p class="font-semibold mb-2">{{t .Lang "ai_development.risk_title"}}</p>
                     <p>{{t .Lang "ai_development.risk_body"}}</p>
@@ -714,6 +639,7 @@ location ^~ /api/ {
 </div>
 
 {{template "wp_anomaly_script" .}}
+{{template "site_log_script" .}}
 <script>
 function websiteDetail() {
     return {
@@ -773,7 +699,7 @@ function websiteDetail() {
 			} catch (_) { showToast(t('maintenance.state_unknown'), 'error'); await this.loadMaintenance(); }
 			finally { this.maintenanceSaving = false; }
 		},
-		destroy() { if (this.maintenanceTimer) clearInterval(this.maintenanceTimer); },
+		destroy() { clearInterval(this.fpmTimer); if (this.maintenanceTimer) clearInterval(this.maintenanceTimer); },
         loading: true,
         sslModalOpen: false,
         sslMode: 'auto',
@@ -782,11 +708,7 @@ function websiteDetail() {
         sslSubmitting: false,
         sslExportEnabled: false,
         sslExportSaving: false,
-        logType: 'access',
-        logContent: '',
-        logLineLimit: 200,
-        logFiles: [],
-        logFullscreen: false,
+        ...siteLogViewer('/websites'),
         nginxPreContent: '',
         nginxContent: '',
         nginxSubmitting: false,
@@ -839,6 +761,19 @@ function websiteDetail() {
         wpSiteURL: '',
         wpHomeURL: '',
         wpURLsError: '',
+        aiBusyFailed: false,
+        fpmQueue: null,
+        fpmTimer: null,
+        fpmLoading: false,
+        async refreshFPMQueue() {
+            if (!this.site || this.fpmLoading || document.hidden) return;
+            this.fpmLoading = true;
+            try {
+                const r = await api('/websites/' + this.site.id + '/fpm-queue', { timeout: 5000 });
+                this.fpmQueue = r.success ? r.data : null;
+            } catch { this.fpmQueue = null; }
+            finally { this.fpmLoading = false; }
+        },
         aiDevelopmentModalOpen: false,
         aiCredentialPackage: null,
         aiCredentialDownloaded: false,
@@ -852,6 +787,8 @@ function websiteDetail() {
                 const r = await api('/websites/' + id);
                 if (r.success) {
                     this.site = r.data;
+                    this.refreshFPMQueue();
+                    if (!this.fpmTimer) this.fpmTimer = setInterval(() => this.refreshFPMQueue(), 10000);
 					if (!this.maintenanceTimer && r.data.site_type === 'wordpress') {
 						this.loadMaintenance(true);
 						this.maintenanceTimer = setInterval(() => this.loadMaintenance(), 10000);
@@ -869,7 +806,7 @@ function websiteDetail() {
                     this.wpDebugDisplay = r.data.wp_debug_display || false;
                     this.wpPostRevisions = r.data.wp_post_revisions != null ? r.data.wp_post_revisions : -1;
                     this.wpMemoryLimit = r.data.wp_memory_limit || '';
-                    this.logRetentionDays = r.data.log_retention_days ?? 14;
+                    this.logRetentionDays = r.data.log_retention_days ?? 7;
                     this.monitoringEnabled = r.data.monitoring_enabled || false;
                     this.monitoringInterval = r.data.monitoring_interval || 5;
                     this.documentRootSubdir = r.data.document_root_subdir || '';
@@ -981,6 +918,7 @@ function websiteDetail() {
             if (this.aiAccess.confirmDomain !== this.site.domain) return;
             if (!force && !skipEnableConfirm && !await confirmModal(t('ai_development.enable_confirm', { domain: this.site.domain }))) return;
             this.aiAccess.busy = true;
+            this.aiBusyFailed = false;
             let retryForce = false;
             try {
                 if (this.site.site_type === 'wordpress' && this.aiAccess.installWPCLI && !this.developmentToolInstalled('wp-cli')) {
@@ -1016,8 +954,14 @@ function websiteDetail() {
                 if (!force && e.errorCode === 'ai_development_site_busy') {
                     this.aiAccess.busy = false;
                     this.aiAccess.stage = '';
-                    retryForce = await confirmModal(t('ai_development.enable_busy_force_confirm'));
+                    await this.refreshFPMQueue();
+                    retryForce = await confirmModal(t('ai_development.enable_busy_force_confirm') +
+                        (this.fpmQueue?.congested ? '\n\n' + t('ai_development.restart_hint') : ''));
                 } else {
+                    if (force && e.errorCode === 'ai_development_site_busy') {
+                        this.aiBusyFailed = true;
+                        await this.refreshFPMQueue();
+                    }
                     showToast(e.data?.ssh_repaired ? t('ai_development.enable_failed_after_ssh_repair') : e.message, 'error');
                     await this.fetchAIDevelopment();
                 }
@@ -1306,65 +1250,19 @@ function websiteDetail() {
             } catch(e) { showToast(t('website.operation_failed_with_error', { error: e.message }), 'error'); }
             this.nginxSubmitting = false;
         },
-        async fetchLogs() {
-            if (!this.site) return;
+        async setErrorLog(input) {
+            await this.setAccessLogMode(this.accessLogMode, input.checked);
+            input.checked = this.site.nginx_error_log === 1;
+        },
+        async setAccessLogMode(mode, error_log) {
             try {
-                let url = '/websites/' + this.site.id + '/logs?type=' + this.logType + '&lines=' + encodeURIComponent(this.logLineLimit || 200);
-                const r = await api(url);
-                if (r.success) {
-                    this.logContent = r.data.content;
-                }
-            } catch(e) { showToast(t('website.load_logs_failed', { error: e.message }), 'error'); }
-        },
-        async fetchLogFiles() {
-            if (!this.site) return;
-            try {
-                const r = await api('/websites/' + this.site.id + '/log-files?type=' + this.logType);
-                if (r.success) {
-                    this.logFiles = r.data.files || [];
-                }
-            } catch(e) { showToast(t('website.load_log_files_failed', { error: e.message }), 'error'); }
-        },
-        selectLogType(type) {
-            this.logType = type;
-            this.fetchLogs();
-            this.fetchLogFiles();
-        },
-        currentLogFilename() {
-            if (this.logType === 'error') return 'error.log';
-            if (this.logType === 'security') return 'wp-security.log';
-            return 'access.log';
-        },
-        downloadLogFile(filename) {
-            if (!this.site || !filename) return;
-            const prefix = document.body.dataset.panelPrefix || '';
-            window.open(prefix + '/api/websites/' + this.site.id + '/logs/download?type=' + encodeURIComponent(this.logType) + '&file=' + encodeURIComponent(filename));
-        },
-        async setAccessLogMode(mode) {
-            try {
-                const r = await api('/websites/' + this.site.id + '/access-log', { method: 'PUT', body: { mode } });
-                if (r.success) {
-                    this.accessLogMode = mode;
-                    if (mode === 'off') {
-                        this.logContent = '';
-                    }
-                    showToast(r.data?.message, 'success');
-                } else {
-                    showToast(r.data?.message || t('common.operation_failed'), 'error');
-                }
-            } catch(e) { showToast(t('website.operation_failed_with_error', { error: e.message }), 'error'); }
-        },
-        async clearLogs() {
-            const label = this.logType === 'error' ? t('website.log_type_error') : (this.logType === 'security' ? t('website.log_type_security') : t('website.log_type_access'));
-            if (!await confirmModal(t('website.confirm_clear_logs', { label }))) return;
-            try {
-                const r = await api('/websites/' + this.site.id + '/logs?type=' + this.logType, { method: 'DELETE' });
-                if (r.success) {
-                    showToast(t('website.logs_cleared'), 'success');
-                    this.logContent = t('website.log_empty_or_missing');
-                    this.fetchLogFiles();
-                }
-            } catch(e) { showToast(t('website.operation_failed_with_error', { error: e.message }), 'error'); }
+                const r = await api('/websites/' + this.site.id + '/access-log', { method: 'PUT', body: { mode, error_log } });
+                if (!r.success) throw new Error(r.message || t('common.operation_failed'));
+                this.site.access_log_mode = mode;
+                if (error_log !== undefined) this.site.nginx_error_log = Number(error_log);
+                showToast(t('common.saved'), 'success');
+            } catch(e) { showToast(e.message, 'error'); }
+            this.accessLogMode = this.site.access_log_mode;
         },
         async fetchPluginStatus() {
             if (!this.site || this.site.site_type !== 'wordpress' || this.pluginStatusLoading) return;
@@ -1549,9 +1447,10 @@ function websiteDetail() {
             try {
                 await api('/websites/' + this.site.id + '/log-retention', {
                     method: 'PUT',
-                    body: { retention_days: parseInt(this.logRetentionDays) || 0 }
+                    body: { retention_days: this.logRetentionDays }
                 });
-            } catch(e) {}
+                this.site.log_retention_days = this.logRetentionDays;
+            } catch(e) { this.logRetentionDays = this.site.log_retention_days; showToast(e.message, 'error'); }
         },
         async clearFCache() {
             if (!await confirmModal(t('website.confirm_clear_cache'))) return;

@@ -79,7 +79,7 @@ func TestPrepareAIDiagnosticPromptRedactsSensitiveContext(t *testing.T) {
 			t.Fatalf("diagnostic prompt leaked %q: %s", forbidden, prompt)
 		}
 	}
-	for _, want := range []string{"IP-01", "IP-02", "token=[redacted]", "/site/wp-content/error.log"} {
+	for _, want := range []string{"IP-01", "IP-02", "?[redacted]", "/site/wp-content/error.log"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("diagnostic prompt missing %q: %s", want, prompt)
 		}

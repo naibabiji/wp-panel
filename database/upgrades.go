@@ -810,6 +810,9 @@ var upgrades = []Upgrade{
 			`ALTER TABLE portable_import_tasks ADD COLUMN cleanup_proof TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{Version: "1.0.75", Description: "独立反向代理入口和域名占用", SQL: proxySchemaStatements},
+	{Version: "1.0.76", Description: "独立应用管理授权", SQL: appBindingSchema},
+	{Version: "1.0.77", Description: "统一站点日志和诊断归属", SQL: logScopeSchema, Func: upgradeLogScopes},
 }
 
 func ensureAlertLogAttributionColumn() error {

@@ -3,6 +3,7 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/naibabiji/wp-panel/database"
@@ -73,5 +74,37 @@ func TestRenewSSLPreservesMigratedMaintenanceLink(t *testing.T) {
 	}
 	if target, err := os.Readlink(enabledPath); err != nil || target != maintenancePath {
 		t.Fatalf("maintenance link = %q, error = %v", target, err)
+	}
+}
+
+func TestRenewalLoadsNginxRuntimeSettings(t *testing.T) {
+	setupProxyRuntime(t)
+	id := insertRegenTestWebsite(t, "renew.example.org", filepath.Join(t.TempDir(), "site.conf"), "active")
+	_, err := database.DB.Exec("UPDATE websites SET ssl_enabled=1,access_log_mode='basic',nginx_error_log=1,fastcgi_cache_enabled=1,fastcgi_cache_ttl=610,fastcgi_cache_key='renew',xmlrpc_enabled=1 WHERE id=?", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := loadNginxWebsite(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := nginxDataFromSiteChecked(&w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !data.UseSSL || !data.FCacheEnabled || data.FCacheTTL != 610 || data.FCacheKey != "renew" || !data.XMLRPCEnabled {
+		t.Fatal("lost runtime settings")
+	}
+	for _, typ := range []string{"wordpress", "php"} {
+		data.SiteType = typ
+		content, err := NewTemplateEngine(t.TempDir()).RenderNginxConfig(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"access.log wppanel_basic", "access-security.log wppanel_combined", "error.log error;"} {
+			if strings.Count(content, want) != 2 {
+				t.Fatal(typ, want)
+			}
+		}
 	}
 }

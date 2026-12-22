@@ -120,6 +120,8 @@ func (q *TaskQueue) worker() {
 				}
 			}()
 			switch task.Type {
+			case TaskProxyChange:
+				result = executeProxyChange(task.Payload.(*ProxyChange))
 			case TaskCreateSite:
 				result = executeCreateSite(task)
 			case TaskDeleteSite:
@@ -219,6 +221,10 @@ func logOp(task *Task, result TaskResult) {
 	}
 	target := ""
 	switch task.Type {
+	case TaskProxyChange:
+		if p, ok := task.Payload.(*ProxyChange); ok {
+			target = p.ID + " " + p.Action
+		}
 	case TaskCreateSite:
 		if p, ok := task.Payload.(*CreateSitePayload); ok {
 			target = p.Domain

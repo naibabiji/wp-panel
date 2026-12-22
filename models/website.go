@@ -33,6 +33,7 @@ type Website struct {
 	SSLCertPath                 string           `json:"ssl_cert_path"`
 	SSLKeyPath                  string           `json:"ssl_key_path"`
 	TemplateVersion             string           `json:"template_version"`
+	NginxErrorLog               int              `json:"nginx_error_log"`
 	AccessLogMode               string           `json:"access_log_mode"`
 	SSLExpiresAt                *time.Time       `json:"ssl_expires_at"`
 	SSLLastError                string           `json:"ssl_last_error"`

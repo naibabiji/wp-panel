@@ -28,6 +28,7 @@ type NginxSiteData struct {
 	SSLKeyPath       string
 	PHPProxy         string
 	TemplateVer      string
+	NginxErrorLog    int
 	AccessLogMode    string
 	FCacheEnabled    bool
 	FCacheTTL        int
@@ -102,12 +103,17 @@ func EnsureLogMap() error {
 	return nil
 }
 
-func nginxGlobalLogMapConfig() string {
-	return `# WP Panel — 日志条件变量 (勿手动修改)
+const nginxAccessLogConfig = `# WP Panel — 日志条件变量 (勿手动修改)
 log_format wppanel_combined '$remote_addr - $remote_user [$time_local] "$request" '
                              '$status $body_bytes_sent "$http_referer" '
-                             '"$http_user_agent" peer=$realip_remote_addr';
+                             '"$http_user_agent" rt=$request_time uct="$upstream_connect_time" urt="$upstream_response_time" us="$upstream_status" cache=$upstream_cache_status peer=$realip_remote_addr';
 
+log_format wppanel_basic escape=json '{"time":"$time_iso8601","method":"$request_method",` + logTimingFields + `}';
+map $status $wp_access_security {
+ 404 1;
+ 429 1;
+ default 0;
+}
 map $status $wp_loggable {
     ~^[45]  1;
     default 0;
@@ -122,7 +128,10 @@ map $request_uri $wp_access_log_disabled {
     default 0;
 }
 
-# 只阻断正常网站不应从根目录公开提供的高置信度敏感文件。规则同时用于
+`
+
+func nginxGlobalLogMapConfig() string {
+	return nginxAccessLogConfig + `# 只阻断正常网站不应从根目录公开提供的高置信度敏感文件。规则同时用于
 # WordPress 与通用 PHP 站点，故意不包含普通 config/settings/API 路由，
 # 也不按 json/yaml/zip/sql 等通用后缀扩大匹配。
 map $uri $wp_sensitive_path_blocked {
@@ -514,7 +523,7 @@ func (e *TemplateEngine) ApplyNginxConfig(configContent string, targetPath strin
 	restoreApplyState := func() {
 		logRecoveryFailure("Nginx应用失败后移除新启用链接", os.Remove(enabledPath))
 		if hadOldConfig {
-			logRecoveryFailure("Nginx应用失败后恢复旧配置", os.WriteFile(targetPath, oldConfig, 0644))
+			logRecoveryFailure("Nginx应用失败后恢复旧配置", os.WriteFile(targetPath, oldConfig, 0600))
 		} else {
 			logRecoveryFailure("Nginx应用失败后清理新配置", os.Remove(targetPath))
 		}
@@ -568,9 +577,13 @@ func (e *TemplateEngine) ApplyNginxConfigKeepDisabled(configContent string, targ
 // writeNginxConfigFile 校验 Nginx 配置语法，备份旧文件后写入 targetPath。
 // 不涉及 sites-enabled 软链接和 nginx reload，由调用方决定是否启用。
 func (e *TemplateEngine) writeNginxConfigFile(configContent string, targetPath string) error {
-	ts := fmt.Sprintf("%d", time.Now().UnixNano())
-	serverTmp := "/tmp/nginx_server_" + ts + ".conf"
-	mainTmp := "/tmp/nginx_main_" + ts + ".conf"
+	tmp, err := os.MkdirTemp("", "wpp-nginx-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	serverTmp := filepath.Join(tmp, "server.conf")
+	mainTmp := filepath.Join(tmp, "main.conf")
 
 	if err := os.WriteFile(serverTmp, []byte(configContent), 0644); err != nil {
 		return fmt.Errorf("写入临时配置失败: %w", err)
@@ -624,7 +637,7 @@ func (e *TemplateEngine) writeNginxConfigFile(configContent string, targetPath s
 }
 
 func writeNginxConfigAfterBackup(targetPath, backupPath string, content []byte, writeFile func(string, []byte, os.FileMode) error) error {
-	if err := writeFile(targetPath, content, 0644); err != nil {
+	if err := writeFile(targetPath, content, 0600); err != nil {
 		if backupPath == "" {
 			return fmt.Errorf("写入配置文件失败: %w", err)
 		}
@@ -651,12 +664,14 @@ var (
 )
 
 func (e *TemplateEngine) ApplyPHPFPMPool(configContent string, targetPath string, logDir string, socketPath string) error {
-	os.MkdirAll(logDir, 0755)
+	if err := os.MkdirAll(logDir, 0700); err != nil {
+		return err
+	}
 
 	oldContent, oldErr := os.ReadFile(targetPath)
 	hadOld := oldErr == nil
 
-	if err := writePHPFPMPoolFile(targetPath, []byte(configContent), 0644); err != nil {
+	if err := writePHPFPMPoolFile(targetPath, []byte(configContent), 0600); err != nil {
 		return fmt.Errorf("写入PHP-FPM配置失败: %w", err)
 	}
 
@@ -696,7 +711,7 @@ func (e *TemplateEngine) ApplyPHPFPMPool(configContent string, targetPath string
 
 func restorePHPFPMPool(targetPath string, oldContent []byte, hadOld, restart bool, socketPath string) error {
 	if hadOld {
-		if err := writePHPFPMPoolFile(targetPath, oldContent, 0644); err != nil {
+		if err := writePHPFPMPoolFile(targetPath, oldContent, 0600); err != nil {
 			return fmt.Errorf("恢复旧 Pool 文件失败: %w", err)
 		}
 	} else if err := removePHPFPMPoolFile(targetPath); err != nil && !os.IsNotExist(err) {
@@ -861,13 +876,7 @@ server {
     root {{.WebRoot}};
     index index.php index.html index.htm;
 
-    {{if eq .AccessLogMode "full"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_hc_loggable;
-	    {{else if eq .AccessLogMode "error_only"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_loggable;
-	    {{else}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_access_log_disabled;
-	    {{end}}
+` + siteLogTemplate + `
     access_log /www/wwwlogs/{{.Domain}}/wp-security.log wppanel_combined if=$wp_security_loggable;
     access_log /www/wwwlogs/{{.Domain}}/wp-login-security.log wppanel_combined if=$wp_login_attempt_loggable;
     {{if .SQLiAutoBanLog}}access_log /www/wwwlogs/{{.Domain}}/wp-sqli-security.log wppanel_combined if=$wp_sqli_block_hit;{{end}}
@@ -1021,6 +1030,7 @@ server {
     set $wp_cache_ver "{{.FCacheKey}}";
 
     root {{.WebRoot}};
+` + siteLogTemplate + `
     add_header Cache-Control "no-store, no-cache, max-age=0, must-revalidate" always;
 
     location ^~ /.well-known/acme-challenge/ {
@@ -1080,13 +1090,7 @@ server {
     root {{.WebRoot}};
     index index.php index.html index.htm;
 
-    {{if eq .AccessLogMode "full"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_hc_loggable;
-	    {{else if eq .AccessLogMode "error_only"}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_loggable;
-	    {{else}}
-	    access_log /www/wwwlogs/{{.Domain}}/access.log wppanel_combined if=$wp_access_log_disabled;
-	    {{end}}
+` + siteLogTemplate + `
     access_log /www/wwwlogs/{{.Domain}}/wp-security.log wppanel_combined if=$wp_security_loggable;
     access_log /www/wwwlogs/{{.Domain}}/wp-login-security.log wppanel_combined if=$wp_login_attempt_loggable;
     {{if .SQLiAutoBanLog}}access_log /www/wwwlogs/{{.Domain}}/wp-sqli-security.log wppanel_combined if=$wp_sqli_block_hit;{{end}}

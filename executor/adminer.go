@@ -179,7 +179,12 @@ func (m *adminerManager) Enable(site *models.Website, password string, duration 
 		return AdminerStatus{}, fmt.Errorf("write Adminer launcher: %w", err)
 	}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	reserved, err := proxyReservedPorts()
+	if err != nil {
+		cleanup()
+		return AdminerStatus{}, fmt.Errorf("check proxy reservations: %w", err)
+	}
+	listener, err := listenAdminer(reserved)
 	if err != nil {
 		cleanup()
 		return AdminerStatus{}, fmt.Errorf("allocate Adminer port: %w", err)
@@ -339,4 +344,23 @@ func (m *adminerManager) ServeHTTP(siteID int, w http.ResponseWriter, r *http.Re
 		req.URL.Path = "/"
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// Caller holds manager.mu, also held during proxy target publication.
+func listenAdminer(reserved map[string]bool) (net.Listener, error) {
+	return selectAdminerListener(reserved, net.Listen)
+}
+
+func selectAdminerListener(reserved map[string]bool, listen func(string, string) (net.Listener, error)) (net.Listener, error) {
+	for range 16 {
+		l, err := listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		if !reserved[strconv.Itoa(l.Addr().(*net.TCPAddr).Port)] {
+			return l, nil
+		}
+		_ = l.Close()
+	}
+	return nil, errors.New("no unreserved Adminer port")
 }

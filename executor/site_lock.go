@@ -26,6 +26,13 @@ func siteOpLockPath(siteID int) (string, error) {
 	if siteID <= 0 {
 		return "", fmt.Errorf("invalid site id %d", siteID)
 	}
+	return operationLockPath(fmt.Sprintf("site-%d.lock", siteID))
+}
+
+func operationLockPath(filename string) (string, error) {
+	if filepath.Base(filename) != filename || filename == "." || filename == ".." {
+		return "", errors.New("invalid lock name")
+	}
 	if config.AppConfig == nil || config.AppConfig.Panel.DataDir == "" {
 		return "", errors.New("panel data directory is not configured")
 	}
@@ -47,7 +54,7 @@ func siteOpLockPath(siteID int) (string, error) {
 	if err := os.Chmod(lockDir, 0700); err != nil {
 		return "", err
 	}
-	return filepath.Join(lockDir, fmt.Sprintf("site-%d.lock", siteID)), nil
+	return filepath.Join(lockDir, filename), nil
 }
 
 // acquireSiteInterprocessLock is deliberately only a mutual-exclusion
@@ -59,6 +66,10 @@ func acquireSiteInterprocessLock(siteID int) (*os.File, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return tryOperationFileLock(path)
+}
+
+func tryOperationFileLock(path string) (*os.File, bool) {
 	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, false

@@ -137,6 +137,13 @@ func BuildAIDiagnosticPrompt(site *models.Website, symptom string) (systemPrompt
 		return "", "", fmt.Errorf("诊断类型无效")
 	}
 
+	if site.SiteType == "proxy" {
+		if symptom != models.AIDiagnosisLogAnalysis {
+			return "", "", fmt.Errorf("反代仅支持日志诊断")
+		}
+		data, e := json.Marshal(map[string]any{"site_summary": map[string]any{"site_type": "proxy", "access_log_mode": site.AccessLogMode, "log_retention_days": site.LogRetentionDays}})
+		return aiSystemPrompt(), string(data), e
+	}
 	ctx := aiDiagnosticContext{
 		DiagnosisType:    symptom,
 		DiagnosisLabel:   aiDiagnosisLabel(symptom),
@@ -229,6 +236,10 @@ func BuildAIFollowupPromptWithTools(site *models.Website, session *models.AISess
 	if toolErr != nil {
 		toolContext = map[string]interface{}{"error": toolErr.Error()}
 	}
+	var siteContext any = json.RawMessage(currentContext)
+	if session.ContextType == "log_analysis" || session.ContextType == "alert_diagnosis" {
+		siteContext = aiCompactFollowupSiteContext(currentContext)
+	}
 	ctx := map[string]interface{}{
 		"mode":          "followup_diagnosis",
 		"panel_context": aiPanelContext(),
@@ -245,7 +256,7 @@ func BuildAIFollowupPromptWithTools(site *models.Website, session *models.AISess
 		},
 		"recent_conversation":   aiFollowupMessagesForPrompt(messages),
 		"latest_user_message":   userMessage,
-		"current_site_context":  json.RawMessage(currentContext),
+		"current_site_context":  siteContext,
 		"readonly_tool_context": toolContext,
 		"constraints": map[string]interface{}{
 			"phase":            "readonly_followup",
@@ -301,7 +312,7 @@ func BuildAIFollowupPromptWithTools(site *models.Website, session *models.AISess
 		}
 		userPrompt = string(data)
 	}
-	userPrompt, err = AnonymizeAIText(session.ID, userPrompt)
+	userPrompt, err = PrepareAIDiagnosticPrompt(session.ID, userPrompt)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -1582,7 +1593,7 @@ func aiPerformanceSummary(site *models.Website) map[string]interface{} {
 		"site_resource_summary":   aiSiteResourceSummary(site),
 		"wordpress_structure":     aiWPPerformanceStructure(site),
 		"limitations": []string{
-			"当前 access.log 使用 combined 格式，不包含 request_time，无法仅凭访问日志证明单个请求耗时。",
+			"仅在有耗时样本时分析请求、连接和最后一次上游响应耗时。Slow 表示上游响应至少 1 秒，流媒体、长连接或 499 不能单独证明异常。",
 			"当前磁盘 IO 采集仍为占位值，不能把磁盘 IO 高作为已确认原因。",
 		},
 	}

@@ -257,3 +257,6 @@ func ensureJSONEOF(decoder *json.Decoder) error {
 	}
 	return err
 }
+
+// ValidateJSONKeys rejects duplicate fields and trailing documents before typed decoding.
+func ValidateJSONKeys(data []byte) error { return rejectDuplicateJSONKeys(data) }

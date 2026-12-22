@@ -1,6 +1,6 @@
 package database
 
-var migrations = append([]string{
+var migrations = append(append([]string{
 	wpAnomalySchema,
 	portableImportSchema,
 	// ============================================================
@@ -41,7 +41,8 @@ var migrations = append([]string{
 		ssl_temporary_fingerprint TEXT NOT NULL DEFAULT '',
 		ssl_export_enabled    INTEGER NOT NULL DEFAULT 0,
 		template_version      TEXT    NOT NULL DEFAULT 'v1.0',
-		access_log_mode       TEXT    NOT NULL DEFAULT 'error_only',
+		access_log_mode       TEXT    NOT NULL DEFAULT 'basic',
+		nginx_error_log       INTEGER NOT NULL DEFAULT 1,
 		fastcgi_cache_enabled INTEGER NOT NULL DEFAULT 0,
 		fastcgi_cache_ttl     INTEGER NOT NULL DEFAULT 300,
 		fastcgi_cache_key     TEXT    NOT NULL DEFAULT '',
@@ -61,7 +62,7 @@ var migrations = append([]string{
 		file_lock_apply_status TEXT   NOT NULL DEFAULT '',
 		maintenance_security  TEXT   NOT NULL DEFAULT '{}',
 		password_reset_mode   TEXT    NOT NULL DEFAULT 'allow',
-		log_retention_days    INTEGER NOT NULL DEFAULT 14,
+		log_retention_days    INTEGER NOT NULL DEFAULT 7,
 		cdn_realip_enabled    INTEGER NOT NULL DEFAULT 0,
 		php_fpm_max_children  INTEGER NOT NULL DEFAULT 10,
 		expires_at            DATETIME,
@@ -584,7 +585,7 @@ var migrations = append([]string{
 		focus_value    TEXT    NOT NULL DEFAULT '',
 		created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		FOREIGN KEY (site_id) REFERENCES websites(id) ON DELETE CASCADE
+		FOREIGN KEY (site_id) REFERENCES diagnostic_sites(scope) ON DELETE CASCADE
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_ai_sessions_site ON ai_sessions(site_id, created_at)`,
 	`CREATE INDEX IF NOT EXISTS idx_ai_sessions_status ON ai_sessions(site_id, status)`,
@@ -640,7 +641,7 @@ var migrations = append([]string{
 		error_message     TEXT    NOT NULL DEFAULT '',
 		created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		FOREIGN KEY (site_id) REFERENCES websites(id) ON DELETE CASCADE
+		FOREIGN KEY (site_id) REFERENCES diagnostic_sites(scope) ON DELETE CASCADE
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_log_analysis_jobs_site ON log_analysis_jobs(site_id, created_at)`,
 	`CREATE INDEX IF NOT EXISTS idx_log_analysis_jobs_status ON log_analysis_jobs(status, updated_at)`,
@@ -693,7 +694,7 @@ var migrations = append([]string{
 		('wp_sqli_autoban_enabled',       'true',  'WordPress SQL 注入重复来源自动临时封禁'),
 		('wp_sqli_ban_threshold',         '5',     'SQL 注入自动封禁阈值'),
 		('wp_sqli_ban_window_seconds',    '600',   'SQL 注入自动封禁统计窗口（秒）')`,
-}, append(wpInventorySchemaStatements, append(wpUpdateSchemaStatements, append(imageOptimizerSchemaStatements, append(siteMigrationSchemaStatements, append(managedMailSchemaStatements, systemMaintenanceSchemaStatements...)...)...)...)...)...)
+}, append(wpInventorySchemaStatements, append(wpUpdateSchemaStatements, append(imageOptimizerSchemaStatements, append(siteMigrationSchemaStatements, append(managedMailSchemaStatements, systemMaintenanceSchemaStatements...)...)...)...)...)...), append(proxySchemaStatements, append(appBindingSchema, logScopeSchema...)...)...)
 
 // wpInventorySchemaStatements 同时供全新安装和 1.0.31 增量升级使用，避免两条路径的
 // 表结构、约束或索引随维护产生漂移。

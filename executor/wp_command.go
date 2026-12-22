@@ -107,6 +107,8 @@ diag() {
 }
 
 case "${1:-}" in
+    # Candidate registration never requires reading panel configuration.
+    app) exec "$BIN" "$@" ;;
     restart)
         echo "正在重启面板..."
         if systemctl restart "$SVC" 2>/dev/null; then
@@ -252,6 +254,7 @@ case "${1:-}" in
         echo "  wpp log [N]     查看最近 N 条日志（默认30）"
         echo "  wpp password    一键重置管理员账号密码"
         echo "  wpp unban       一键清空所有IP封禁"
+        echo "  wpp app register|unregister --stdin    登记或撤销独立应用接入建议"
         echo "  wpp capabilities [--json]  查看当前版本能力 manifest"
         ;;
 esac

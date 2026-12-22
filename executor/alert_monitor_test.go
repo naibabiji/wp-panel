@@ -230,11 +230,17 @@ func TestCheckCronFailurePersistsUntilSuccessfulRun(t *testing.T) {
 func TestWebsiteExpiryMilestoneDeduplicatesEveryDomainInMergedMessage(t *testing.T) {
 	db := openAlertTestDB(t)
 	mustExec(t, db, `CREATE TABLE websites (domain TEXT, expires_at DATETIME)`)
+	mustExec(t, db, `CREATE TABLE proxy_sites (id TEXT,state TEXT,expires_at DATETIME)`)
+	mustExec(t, db, `CREATE TABLE proxy_names (site_id TEXT,name TEXT,role TEXT)`)
+	mustExec(t, db, `INSERT INTO proxy_names VALUES ('proxy-example','proxy.example','primary'), ('proxy-example','alias.example','alias')`)
 	mustExec(t, db, `CREATE TABLE alert_event_markers (
 		alert_type TEXT, event_key TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		PRIMARY KEY (alert_type, event_key))`)
 	expiresAt := time.Now().Add(7*24*time.Hour + 12*time.Hour)
 	if _, err := db.Exec(`INSERT INTO websites VALUES ('a.example', ?), ('b.example', ?)`, expiresAt, expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO proxy_sites VALUES ('proxy-example','active',?)", expiresAt); err != nil {
 		t.Fatal(err)
 	}
 	var scannedExpiry time.Time
@@ -246,7 +252,7 @@ func TestWebsiteExpiryMilestoneDeduplicatesEveryDomainInMergedMessage(t *testing
 	}
 
 	firing, msg := checkWebsiteExpiry()
-	if !firing || !strings.Contains(msg, "a.example") || !strings.Contains(msg, "b.example") {
+	if !firing || !strings.Contains(msg, "a.example") || !strings.Contains(msg, "b.example") || !strings.Contains(msg, "proxy.example") || strings.Contains(msg, "alias.example") {
 		t.Fatalf("first milestone should merge both domains, firing=%v msg=%q", firing, msg)
 	}
 	firing, msg = checkWebsiteExpiry()
@@ -257,8 +263,8 @@ func TestWebsiteExpiryMilestoneDeduplicatesEveryDomainInMergedMessage(t *testing
 	if err := db.QueryRow("SELECT COUNT(*) FROM alert_event_markers").Scan(&markers); err != nil {
 		t.Fatal(err)
 	}
-	if markers != 2 {
-		t.Fatalf("markers=%d, want 2", markers)
+	if markers != 3 {
+		t.Fatalf("markers=%d, want 3", markers)
 	}
 }
 

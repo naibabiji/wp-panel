@@ -18,6 +18,11 @@
                         <span>{{t .Lang "website.generic_php_site"}}</span>
                     </label>
                     <label class="flex items-center space-x-2 cursor-pointer text-gray-300">
+                        <input type="radio" name="site-type" value="proxy" class="w-4 h-4 text-blue-600 focus:ring-blue-500"
+                               @change="window.location.assign('/{{.RandomSuffix}}/websites/new/proxy')">
+                        <span>{{t .Lang "proxy.title"}}</span>
+                    </label>
+                    <label class="flex items-center space-x-2 cursor-pointer text-gray-300">
                         <input type="radio" name="site-type" value="backup" class="w-4 h-4 text-blue-600 focus:ring-blue-500"
                                @change="window.location.assign('/{{.RandomSuffix}}/websites/new/backup')">
                         <span>{{t .Lang "portable_import.title"}}</span>

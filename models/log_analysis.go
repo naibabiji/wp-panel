@@ -3,6 +3,7 @@ package models
 import "time"
 
 const (
+	LogHistoryLimit      = 20
 	LogAnalysisPending   = "pending"
 	LogAnalysisRunning   = "running"
 	LogAnalysisCompleted = "completed"
@@ -78,7 +79,15 @@ type LogAnalysisDetailAIRequest struct {
 	Value string `json:"value"`
 }
 
+type LogTimingReport struct {
+	Bytes, Missed, WithIP, Timed                                                                 int
+	Limited                                                                                      bool
+	Upstream, Latency, Connect, Duration, Minutes, Routes, Traffic, Clients, Slow, Agents, Cache []LogAnalysisCount
+}
+
 type LogAnalysisReport struct {
+	LegacySummary           bool                  `json:"legacy_summary,omitempty"`
+	Timing                  *LogTimingReport      `json:"timing,omitempty"`
 	SiteID                  int                   `json:"site_id"`
 	Domain                  string                `json:"domain"`
 	StartAt                 time.Time             `json:"start_at"`

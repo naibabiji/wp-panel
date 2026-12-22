@@ -77,7 +77,7 @@ func BuildAILogDiagnosticPrompt(site *models.Website, job *models.LogAnalysisJob
 			return "", "", nil, err
 		}
 	}
-	anonymized, err := AnonymizeAIText(sessionID, string(prompt))
+	anonymized, err := PrepareAIDiagnosticPrompt(sessionID, string(prompt))
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -122,7 +122,7 @@ func BuildAIAlertDiagnosticPrompt(site *models.Website, alert AlertDiagnosisCont
 			return "", "", nil, err
 		}
 	}
-	anonymized, err := AnonymizeAIText(sessionID, string(prompt))
+	anonymized, err := PrepareAIDiagnosticPrompt(sessionID, string(prompt))
 	return aiSystemPrompt(), anonymized, tools, err
 }
 
@@ -141,20 +141,20 @@ func logDiagnosticResponseRules(kind, value string) []string {
 		"上下文中的 IP-01、IP-02 等是面板生成的会话内稳定脱敏别名；同一别名始终代表同一地址。可以跨日志关联其行为，但不得猜测或还原真实IP，面板会在本地向管理员恢复显示。",
 		"区分日志事实、基于事实的推断和管理员建议；没有证据时必须明确说明无法判断。",
 		"解释当前分组在总体请求中的占比，并判断现有安全规则是否已经处理，不能把已拦截请求重复描述为未处理风险。",
-		"高频 IP、高频页面等独立排行榜不能强行关联；只有 focused_log_detail.ip_path_pairs 或原始日志样本能证明具体 IP 与路径的关系。",
+		"Timing 仅代表有数据的请求。上游耗时取最后一次尝试，Slow 表示至少 1 秒，流媒体、长连接与 499 不能单独定性。精简日志没有 IP、路径或用户代理，来源分类只覆盖有 IP 的请求。高频 IP、高频页面等独立排行榜不能强行关联；只有 focused_log_detail.ip_path_pairs 或原始日志样本能证明具体 IP 与路径的关系。",
 		"不要仅凭请求量、User-Agent 名称或身份未验证就建议封禁；限速或封禁必须有异常频率、敏感路径扫描、异常状态码或资源影响等行为证据。",
 	}
 	switch kind {
 	case "path":
 		return append(rules,
-			"这是高频页面专项分析：首先解释该路径在 WordPress 中的正常用途，再结合总请求占比、唯一 IP、方法、状态码、小时分布、IP集中度和安全事件判断高频原因。",
+			"这是高频页面专项分析：先根据站点类型和已知证据说明路径用途，反代不可假设使用 WordPress，再结合总请求占比、唯一 IP、方法、状态码、小时分布、IP集中度和安全事件判断高频原因。",
 			"对于 /wp-login.php、/wp-admin 等入口，HTTP 200 不等于正常用户；必须结合POST比例、来源集中度、401/403/444、Fail2ban记录和访问节奏区分正常登录、插件行为与撞库扫描。",
 			"回答为什么访问量高、是否正常、现有防护是否已处理，以及管理员是否确实需要操作；不能看到敏感路径就直接断言攻击。")
 	case "status":
 		return append(rules, statusDiagnosticRules(value)...)
 	case "bot":
 		return append(rules,
-			"这是爬虫专项分析：按 user_agents 拆分当前分组中的实际爬虫名称，并结合唯一IP、来源集中度、路径、状态码、方法和小时分布逐类判断行为。Other bot 是多个含 bot/crawler/spider/scraper 的 User-Agent 汇总，不是单一爬虫。",
+			"这是爬虫专项分析：根据已提供的爬虫分类与验证状态，并结合唯一IP、来源集中度、路径、状态码、方法和小时分布逐类判断行为。Other bot 是多个含 bot/crawler/spider/scraper 的 User-Agent 汇总，不是单一爬虫。",
 			"verified 仅表示 Googlebot/Bingbot 命中面板缓存的官方IP段；fake仅表示声称为Googlebot/Bingbot但未命中对应官方段；unknown表示官方段未成功缓存；unverified表示其他爬虫只按User-Agent识别。",
 			"unverified可能是真实爬虫，也可能是假冒，身份状态本身是中性的。不得将unverified写成假冒、恶意、不安全或攻击，也不得声称已完成官方身份验证。",
 			"AI没有实时IP、ASN或RDNS查询能力；只能根据脱敏别名对应的日志行为判断较像正常爬虫、行为可疑或身份无法验证，不能仅凭IP断言真实身份（此处IP均为脱敏别名）。",
@@ -217,10 +217,14 @@ func logDiagnosticRulesForSession(session *models.AISessionDetail, userMessage s
 func collectAIDiagnosticToolContext(site *models.Website, session *models.AISessionDetail, userMessage string) (map[string]interface{}, []models.AIToolEvent, error) {
 	result := map[string]interface{}{}
 	events := []models.AIToolEvent{}
-	result["runtime_configuration"] = aiRuntimeConfigurationSummary(site)
-	events = append(events, models.AIToolEvent{ToolName: "read_site_runtime_configuration", ResultSummary: "已读取网站、PHP、Nginx和WordPress只读配置摘要"})
-	result["security_configuration"] = aiSecuritySummary(site)
-	events = append(events, models.AIToolEvent{ToolName: "read_security_configuration", ResultSummary: "已读取限速、Fail2ban、CDN真实IP和封禁状态摘要"})
+	if site.SiteType == "proxy" {
+		result["runtime_configuration"] = map[string]any{"site_type": "proxy", "access_log_mode": site.AccessLogMode, "note": "只依据反代日志。长连接、流媒体和 499 不能单独证明故障。"}
+	} else {
+		result["runtime_configuration"] = aiRuntimeConfigurationSummary(site)
+		events = append(events, models.AIToolEvent{ToolName: "read_site_runtime_configuration", ResultSummary: "已读取网站、PHP、Nginx和WordPress只读配置摘要"})
+		result["security_configuration"] = aiSecuritySummary(site)
+		events = append(events, models.AIToolEvent{ToolName: "read_security_configuration", ResultSummary: "已读取限速、Fail2ban、CDN真实IP和封禁状态摘要"})
+	}
 	if session == nil || (session.ContextType != "log_analysis" && session.ContextType != "alert_diagnosis") || strings.TrimSpace(session.ContextJSON) == "" {
 		return result, events, nil
 	}
@@ -230,10 +234,7 @@ func collectAIDiagnosticToolContext(site *models.Website, session *models.AISess
 	}
 	overview := snapshot
 	overview.Report = sanitizeLogReportForAISession(snapshot.Report)
-	overview.Report.Samples = nil
-	for i := range overview.Report.Findings {
-		overview.Report.Findings[i].Evidence = nil
-	}
+
 	result["log_overview"] = overview
 	if snapshot.Alert != nil {
 		result["alert"] = snapshot.Alert
@@ -248,6 +249,13 @@ func collectAIDiagnosticToolContext(site *models.Website, session *models.AISess
 		return result, events, nil
 	}
 	detail, err := AnalyzeWebsiteLogDetails(site, snapshot.StartAt, snapshot.EndAt, database.GetDB(), kind, value, 1, 100)
+	// Only the local lookup needs the original application path.
+	if site.SiteType == "proxy" && kind == "path" {
+		value = "[path]"
+		if detail != nil {
+			detail.Value = value
+		}
+	}
 	if err != nil {
 		result["focused_log_detail"] = map[string]interface{}{"kind": kind, "value": sanitizeLogAnalysisAITextKeepingIPs(value), "message": "当前无法读取这组日志明细"}
 		events = append(events, models.AIToolEvent{ToolName: "read_log_detail_" + kind, ResultSummary: fmt.Sprintf("尝试读取 %s=%s 的日志明细失败或日志已轮转", kind, sanitizeLogAnalysisAIText(value))})
@@ -259,8 +267,13 @@ func collectAIDiagnosticToolContext(site *models.Website, session *models.AISess
 		return result, events, nil
 	}
 	sanitizeLogDetailForAISession(detail)
+	if site.SiteType == "proxy" {
+		detail.Lines = nil
+		detail.TopPaths = nil
+		detail.IPPathPairs = nil
+	}
 	result["focused_log_detail"] = detail
-	events = append(events, models.AIToolEvent{ToolName: "read_log_detail_" + kind, ResultSummary: fmt.Sprintf("已分析 %s=%s，共 %d 条匹配日志，发送最多30条脱敏样本", kind, sanitizeLogAnalysisAIText(value), detail.Total)})
+	events = append(events, models.AIToolEvent{ToolName: "read_log_detail_" + kind, ResultSummary: fmt.Sprintf("已分析 %s=%s，共 %d 条匹配日志，按站点策略提供脱敏统计与样本", kind, sanitizeLogAnalysisAIText(value), detail.Total)})
 	return result, events, nil
 }
 
@@ -352,22 +365,38 @@ func sanitizeLogReportForAIWithIPMode(report *models.LogAnalysisReport, keepIPs 
 		return nil
 	}
 	copyReport := *report
+	lists := []*[]models.LogAnalysisCount{&copyReport.TopPaths}
+	if report.Timing != nil {
+		timing := *report.Timing
+		copyReport.Timing = &timing
+		timing.Agents = nil
+		if !keepIPs {
+			timing.Clients = nil
+		}
+		lists = append(lists, &timing.Traffic, &timing.Slow, &timing.Clients, &timing.Routes)
+	}
+	for _, list := range lists {
+		*list = append([]models.LogAnalysisCount(nil), (*list)...)
+		for i := range *list {
+			item := &(*list)[i]
+			if report.SiteID < 0 && (copyReport.Timing == nil || list != &copyReport.Timing.Clients) {
+				item.Name = fmt.Sprintf("#%d", i+1)
+			} else {
+				item.Name = sanitizeLogAnalysisAITextByIPMode(item.Name, keepIPs)
+			}
+		}
+	}
+
 	copyReport.TopIPs = append([]models.LogAnalysisCount(nil), report.TopIPs...)
 	for i := range copyReport.TopIPs {
 		if !keepIPs {
 			copyReport.TopIPs[i].Name = maskIP(copyReport.TopIPs[i].Name)
 		}
 	}
-	copyReport.Samples = append([]string(nil), report.Samples...)
-	for i := range copyReport.Samples {
-		copyReport.Samples[i] = sanitizeLogAnalysisAITextByIPMode(copyReport.Samples[i], keepIPs)
-	}
+	copyReport.Samples = nil
 	copyReport.Findings = append([]models.LogAnalysisFinding(nil), report.Findings...)
 	for i := range copyReport.Findings {
-		copyReport.Findings[i].Evidence = append([]string(nil), report.Findings[i].Evidence...)
-		for j := range copyReport.Findings[i].Evidence {
-			copyReport.Findings[i].Evidence[j] = sanitizeLogAnalysisAITextByIPMode(copyReport.Findings[i].Evidence[j], keepIPs)
-		}
+		copyReport.Findings[i].Evidence = nil
 	}
 	return &copyReport
 }
@@ -388,6 +417,10 @@ func sanitizeLogDetailForAISession(detail *models.LogAnalysisDetail) {
 }
 
 func sanitizeLogDetailForAIWithIPMode(detail *models.LogAnalysisDetail, keepIPs bool) {
+	detail.UserAgents = nil
+	for i := range detail.TopPaths {
+		detail.TopPaths[i].Name = sanitizeLogAnalysisAITextByIPMode(detail.TopPaths[i].Name, keepIPs)
+	}
 	detail.Value = sanitizeLogAnalysisAITextByIPMode(detail.Value, keepIPs)
 	for i := range detail.TopIPs {
 		if !keepIPs {
@@ -397,12 +430,15 @@ func sanitizeLogDetailForAIWithIPMode(detail *models.LogAnalysisDetail, keepIPs 
 	for i := range detail.IPPathPairs {
 		detail.IPPathPairs[i].Name = sanitizeLogAnalysisAITextByIPMode(detail.IPPathPairs[i].Name, keepIPs)
 	}
-	if len(detail.Lines) > 30 {
-		detail.Lines = detail.Lines[:30]
+	// Project only parsed fields. Never forward raw queries, referrers or user agents.
+	var samples []string
+	for _, line := range detail.Lines[:min(30, len(detail.Lines))] {
+		if r, ok := parseAccess(line); ok {
+			sample := fmt.Sprintf("%s %s %s %s %d", r.Time.Format(time.RFC3339), r.IP, r.Method, normalizeLogPath(r.Path), r.Status)
+			samples = append(samples, sanitizeLogAnalysisAITextByIPMode(sample, keepIPs))
+		}
 	}
-	for i := range detail.Lines {
-		detail.Lines[i] = aiTruncateRunes(sanitizeLogAnalysisAITextByIPMode(detail.Lines[i], keepIPs), 1200)
-	}
+	detail.Lines = samples
 }
 
 func aiRuntimeConfigurationSummary(site *models.Website) map[string]interface{} {

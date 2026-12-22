@@ -671,76 +671,26 @@ func deleteRedisKeysByPrefix(prefix string) error {
 
 func RegenerateSiteNginx(siteID int) error {
 	db := database.GetDB()
-	var domain, aliases, siteType, systemUser, webRoot, documentRootSubdir, logDir, accessLogMode, cacheKey, templateVer string
-	var phpPoolPath, nginxConfPath string
-	var sslEnabled, fCacheEnabled, xmlrpcEnabled, cdnRealIPEnabled int
-	var fCacheTTL int
-	var sslCertPath, sslKeyPath, status string
-
-	err := db.QueryRow(
-		`SELECT domain, aliases, site_type, system_user, web_root, document_root_subdir, log_dir, ssl_enabled,
-		        access_log_mode, fastcgi_cache_enabled, fastcgi_cache_ttl, fastcgi_cache_key,
-		        ssl_cert_path, ssl_key_path, template_version, xmlrpc_enabled, php_pool_path, nginx_conf_path, cdn_realip_enabled, status
-		 FROM websites WHERE id = ?`, siteID,
-	).Scan(&domain, &aliases, &siteType, &systemUser, &webRoot, &documentRootSubdir, &logDir, &sslEnabled, &accessLogMode, &fCacheEnabled, &fCacheTTL, &cacheKey, &sslCertPath, &sslKeyPath, &templateVer, &xmlrpcEnabled, &phpPoolPath, &nginxConfPath, &cdnRealIPEnabled, &status)
-	if err != nil || domain == "" {
-		if err != nil {
-			return fmt.Errorf("查询站点失败(site %d): %w", siteID, err)
-		}
+	w, err := loadNginxWebsite(siteID)
+	if err != nil {
+		return fmt.Errorf("查询站点失败(site %d): %w", siteID, err)
+	}
+	if w.Domain == "" {
 		return fmt.Errorf("站点域名为空(site %d)", siteID)
 	}
-
-	if templateVer == "" {
-		templateVer = "v1.0"
+	domain, nginxConfPath, status := w.Domain, w.NginxConfPath, string(w.Status)
+	if w.FCacheKey == "" {
+		w.FCacheKey = NewCacheKey()
+		if _, err = db.Exec("UPDATE websites SET fastcgi_cache_key=? WHERE id=?", w.FCacheKey, siteID); err != nil {
+			return err
+		}
 	}
-	if cacheKey == "" {
-		cacheKey = NewCacheKey()
-		db.Exec("UPDATE websites SET fastcgi_cache_key = ? WHERE id = ?", cacheKey, siteID)
-	}
-
 	cfg := config.AppConfig
 	engine := NewTemplateEngine(cfg.Panel.BackupDir)
-
-	var aliasList []string
-	if aliases != "" {
-		aliasList = strings.Split(aliases, "\n")
+	data, err := nginxDataFromSiteChecked(&w)
+	if err != nil {
+		return fmt.Errorf("CDN Real IP 配置无效(site %d): %w", siteID, err)
 	}
-
-	data := &NginxSiteData{
-		Domain:        domain,
-		Aliases:       aliasList,
-		ServerNames:   buildServerNames(domain, aliasList),
-		WebRoot:       EffectiveDocumentRoot(webRoot, siteType, documentRootSubdir),
-		LogDir:        logDir,
-		SystemUser:    systemUser,
-		SiteType:      siteType,
-		PHPProxy:      "unix:" + phpSocketPath(cfg, phpPoolPath, domain),
-		TemplateVer:   templateVer,
-		AccessLogMode: accessLogMode,
-		UseSSL:        sslEnabled == 1,
-		FCacheEnabled: fCacheEnabled == 1,
-		FCacheTTL:     fCacheTTL,
-		FCacheKey:     cacheKey,
-		XMLRPCEnabled: xmlrpcEnabled == 1,
-	}
-	if cdnRealIPEnabled == 1 {
-		groups, _ := GetWebsiteCDNRealIPGroups(siteID)
-		runtime, err := ResolveCDNRealIPRuntime(&models.Website{ID: siteID, CDNRealIPEnabled: true, CDNRealIPGroups: groups})
-		if err != nil {
-			return fmt.Errorf("CDN Real IP 配置无效(site %d): %w", siteID, err)
-		}
-		if runtime.Enabled {
-			data.CDNRealIPEnabled = true
-			data.CDNRealIPHeader = runtime.HeaderName
-			data.CDNRealIPRanges = runtime.IPRanges
-			data.CDNRealIPCompat = runtime.Compatible
-		}
-	}
-	if data.UseSSL {
-		data.SSLCertPath = sslCertPath
-		data.SSLKeyPath = sslKeyPath
-	}
-
 	config, err := engine.RenderNginxConfig(data)
 	if err != nil {
 		return fmt.Errorf("渲染 Nginx 配置失败(site %d): %w", siteID, err)
@@ -816,6 +766,15 @@ func RegenerateAllSitesNginx() error {
 	}
 	if err := rows.Err(); err != nil {
 		failures = append(failures, err.Error())
+	}
+	sites, proxyErr := ListProxySites()
+	if proxyErr != nil {
+		failures = append(failures, proxyErr.Error())
+	}
+	for _, s := range sites {
+		if err := regenerateProxy(s.ID); err != nil {
+			failures = append(failures, err.Error())
+		}
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("部分站点 Nginx 配置更新失败: %s", strings.Join(failures, "; "))

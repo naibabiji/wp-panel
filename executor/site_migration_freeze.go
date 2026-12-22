@@ -296,7 +296,7 @@ func (f *siteMigrationFreezer) FreezeSource(ctx context.Context, migrationSiteID
 		_, _ = f.db.ExecContext(context.Background(), `UPDATE site_migration_sites SET stage=?,settings_snapshot=?,updated_at=? WHERE id=? AND stage='source_freezing'`, site.Stage, site.Snapshot, f.now().UTC(), migrationSiteID)
 		return nil
 	}
-	if err := atomicWriteMigrationFile(maintenancePath, []byte(content), 0644); err != nil {
+	if err := atomicWriteMigrationFile(maintenancePath, []byte(content), 0600); err != nil {
 		_ = rollback()
 		return err
 	}

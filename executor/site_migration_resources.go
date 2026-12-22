@@ -93,6 +93,9 @@ func (o productionSiteMigrationTargetResourceOps) RemoveDirectory(path string) e
 	return os.RemoveAll(path)
 }
 func (o productionSiteMigrationTargetResourceOps) SetOwner(path, owner string) error {
+	if filepath.Dir(path) == o.cfg.Paths.WWWLogs {
+		return protectSiteLogs(path, owner)
+	}
 	_, err := executeCommand("chown", "-R", siteOwner(owner), path)
 	return err
 }
@@ -150,7 +153,7 @@ func (s *SiteMigrationTargetResourceService) Create(ctx context.Context, migrati
 		mode       os.FileMode
 	}{
 		{kind: "web_root", path: plan.WebRoot, mode: 0755},
-		{kind: "log_dir", path: plan.LogDir, mode: 0755},
+		{kind: "log_dir", path: plan.LogDir, mode: 0700},
 	} {
 		item := directory
 		if err := s.createAndRecord(ctx, migrationSiteID, item.kind, item.path, func() error { return s.ops.CreateDirectory(item.path, item.mode) }, func() error { return s.ops.RemoveDirectory(item.path) }); err != nil {

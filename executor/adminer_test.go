@@ -240,3 +240,39 @@ func TestAdminerLauncherAutoLoginSurvivesRedirect(t *testing.T) {
 		t.Fatal("expected an adminer_sid_<site id> session cookie to be set on the login response")
 	}
 }
+
+func TestAdminerAvoidsProxyPorts(t *testing.T) {
+	for _, exhausted := range []bool{false, true} {
+		reserved := map[string]bool{}
+		var attempts int
+		l, err := selectAdminerListener(reserved, func(network, addr string) (net.Listener, error) {
+			got, e := net.Listen(network, addr)
+			if e != nil {
+				return nil, e
+			}
+			attempts++
+			_, port, _ := net.SplitHostPort(got.Addr().String())
+			// Simulate collisions without relying on OS ephemeral port order.
+			reserved[port] = exhausted || attempts < 3
+			t.Cleanup(func() {
+				if got.Close() == nil {
+					t.Error("listener left open")
+				}
+			})
+			return got, nil
+		})
+		if exhausted {
+			if err == nil || l != nil || attempts != 16 {
+				t.Fatalf("exhaustion: %d %v %v", attempts, l, err)
+			}
+			continue
+		}
+		if err != nil || attempts != 3 {
+			t.Fatalf("retry: %d %v", attempts, err)
+		}
+		_, port, _ := net.SplitHostPort(l.Addr().String())
+		if reserved[port] || l.Close() != nil {
+			t.Fatal("invalid listener")
+		}
+	}
+}

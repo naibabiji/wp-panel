@@ -1,0 +1,799 @@
+{{template "base" .}}
+{{define "website_proxy_content"}}
+{{template "dns_assets" .}}
+<style>
+.proxy-choice{display:flex;align-items:center;justify-content:space-between;gap:.75rem;width:100%;padding:.625rem .875rem;text-align:left;border:1px solid #475569;overflow-wrap:anywhere}
+.proxy-choice:hover{border-color:#60a5fa}
+.proxy-choice[aria-pressed=true]{border-color:#60a5fa;background:#172e50;box-shadow:inset 0 0 0 1px #60a5fa}
+.proxy-choice small{display:block;color:#bac8dc}
+.proxy-choice strong{flex:none;color:#93c5fd;font-size:.85rem}
+.proxy-form .dns-bottom{align-self:start}
+.proxy-form summary{cursor:pointer;color:#93c5fd;font-size:.875rem}
+.proxy-form fieldset,.proxy-editor fieldset{min-width:0}
+.proxy-form input[type=file]{max-width:100%}
+.proxy-editor .dns-layout .card,.proxy-editor .dns-flow,.proxy-editor .dns-table{border-radius:0}
+.proxy-grid{display:grid;gap:2rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.proxy-grid section{display:flex;flex-direction:column;gap:1rem;min-width:0;overflow-wrap:anywhere}
+.proxy-grid h3,.proxy-bar h3{font-size:1.125rem;line-height:1.75rem;font-weight:600;color:white}
+.proxy-grid dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.75rem 1rem;font-size:.875rem}
+.proxy-grid dt{color:#9ca3af}
+.proxy-bar,.proxy-actions{display:flex;gap:.65rem;align-items:center;flex-wrap:wrap}
+.proxy-bar{justify-content:space-between}
+.proxy-actions{margin-top:auto}
+.proxy-dialog{color:inherit;width:min(42rem,calc(100vw - 2rem));max-height:90dvh;margin:auto;overflow:auto;overflow-wrap:anywhere}
+.proxy-dialog::backdrop{background:rgba(0,0,0,.6)}
+.proxy-dialog.card{background:#1e293b;border-color:#334155;box-shadow:0 20px 25px -5px rgb(0 0 0/.1),0 8px 10px -6px rgb(0 0 0/.1)}
+.proxy-dialog>.proxy-bar{flex-wrap:nowrap}
+.proxy-dialog>.proxy-bar h3{min-width:0;overflow-wrap:anywhere}
+.proxy-dialog>.proxy-bar button{flex:none}
+.proxy-dialog.wide-editor{width:min(88rem,96vw)}
+.proxy-dialog .card{border:none;box-shadow:none;background:transparent;padding:.5rem 0}
+.proxy-dialog .dns-bottom{padding-top:1rem}
+.proxy-new[open]{position:static;background:transparent;color:inherit;width:100%;max-width:none;padding:0;border:0;margin:0}
+.proxy-editor fieldset{min-inline-size:0}
+.proxy-dialog .proxy-bar{margin-bottom:1rem}
+.proxy-editor h2{overflow-wrap:anywhere}
+.proxy-buttons{display:flex;gap:.5rem;flex-wrap:wrap}
+.proxy-buttons button{font-size:.875rem;padding:.5rem .75rem}
+@media(max-width:1023px){.proxy-editor>.proxy-bar{padding-right:3rem}}
+@media(max-width:910px),(min-width:1024px) and (max-width:1160px){.proxy-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.proxy-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.proxy-grid .btn-secondary{font-size:.875rem;padding:.5rem .6rem}}
+</style>
+<div x-data="proxyEditor()" class="proxy-editor">
+    <div class="proxy-bar mb-6">
+        <h2 class="text-xl font-bold text-white">{{t .Lang "proxy.title"}} <span class="text-gray-400" x-text="site?.domain"></span></h2>
+        <a class="btn-secondary" href="/{{.RandomSuffix}}/websites">{{t .Lang "website.back_to_list"}}</a>
+    </div>
+    {{if .HTTPDefaultConflict}}<p role="status" class="mb-4 text-sm text-amber-200">{{t .Lang "proxy.http_default_conflict"}}</p>{{end}}
+    <p x-cloak x-show="!id" class="mb-4 text-sm text-gray-400">{{t .Lang "proxy.intro"}}</p>
+    <p role="alert" class="text-red-400" x-cloak x-show="id && !site && error" x-text="error"></p>
+    <fieldset :aria-busy="busy" :disabled="busy || (!!id && !site)" class="space-y-4">
+        <template x-if="site">
+            <div class="space-y-6">
+                <div class="proxy-grid">
+                    <section class="card">
+                        <div class="proxy-bar">
+                            <h3>{{t .Lang "website.basic_info"}}</h3>
+                            <span :class="site.state==='active'?'badge-success':'badge-warning'">
+                                <strong x-text="site.state === 'active' ? t('proxy.active') : site.state === 'paused' ? t('proxy.disabled') : t('website.status_deleting')"></strong>
+                            </span>
+                        </div>
+                        <dl>
+                            <dt>{{t .Lang "proxy.domain"}}</dt>
+                            <dd class="break-all">
+                                <span x-show="!site.public_urls.length" x-text="site.domain"></span>
+                                <template x-for="url in site.public_urls" :key="url">
+                                    <a class="block text-blue-400" :href="url" target="_blank" rel="noopener"><span x-text="url"></span> ↗</a>
+                                </template>
+                            </dd>
+                            <dt x-show="site.aliases.length">{{t .Lang "website.aliases"}}</dt><dd x-show="site.aliases.length" x-text="site.aliases.join(', ')"></dd>
+                            <dt>{{t .Lang "proxy.date"}}</dt><dd x-text="site.expires_at || '—'"></dd>
+                            <dt>{{t .Lang "proxy.note"}}</dt><dd x-text="site.note || '—'"></dd>
+                        </dl>
+                        <div class="proxy-actions" x-show="site.state!=='deleting'">
+                            <button class="btn-secondary" @click="edit('domains')">{{t .Lang "proxy.domains"}}</button>
+                            <button class="text-blue-400 text-sm" @click="edit('domains',true)">{{t .Lang "dns.title"}}</button>
+                            <button class="btn-secondary" @click="write(site.state==='active'?'pause':'enable')" x-text="site.state==='active'?t('proxy.pause'):t('proxy.enable')"></button>
+                        </div>
+                    </section>
+                    <template x-if="control && site.state!=='deleting'">
+                        <section class="card">
+                            <div class="proxy-bar">
+                                <h3>{{t .Lang "proxy.control_title"}}</h3>
+                                <button x-show="control.approval" class="text-blue-400 text-sm" @click="$refs.auth.showModal()">{{t .Lang "proxy.grant"}}</button>
+                            </div>
+                            <dl>
+                                <dt>{{t .Lang "proxy.app"}}</dt><dd x-text="site.config.application?.name || site.domain"></dd>
+                                <dt x-show="control.approval">{{t .Lang "proxy.control_user"}}</dt><dd x-show="control.approval" x-text="control.spec?.suggested_user || '—'"></dd>
+                                <dt x-show="control.spec?.actions.status">{{t .Lang "proxy.recent"}}</dt>
+                                <dd x-show="control.spec?.actions.status" x-text="lastStatus()" :class="{'text-green-400':hasStatus() && control.last.result==='running'}"></dd>
+                            </dl>
+                            <template x-if="control.approval">
+                                <div class="space-y-3" style="margin-top:auto">
+                                    <p class="text-amber-200 text-sm" x-show="!control.spec">{{t .Lang "proxy.control_unsafe"}}</p>
+                                    <div class="proxy-buttons">
+                                        <template x-for="a in ['status','start','stop','restart'].filter(a=>control.spec?.actions[a])" :key="a">
+                                            <button :class="a==='stop'?'btn-danger':'btn-secondary'" :disabled="control.last?.result==='pending'" @click="manage(a)" x-text="controlLabel(a)"></button>
+                                        </template>
+                                    </div>
+                                    <p class="text-sm text-gray-400" role="status" x-show="!hasStatus() && (lost || control.last)" x-text="jobText()"></p>
+                                </div>
+                            </template>
+                            <template x-if="!control.approval">
+                                <div class="space-y-3">
+                                    <p class="text-gray-400 text-sm" x-text="proposals().length?t('proxy.proposed'):t('proxy.control_manual')"></p>
+                                    <button class="btn-secondary" @click="$refs.auth.showModal()" x-text="proposals().length?t('proxy.authorize'):t('proxy.configure')"></button>
+                                </div>
+                            </template>
+                        </section>
+                    </template>
+                    <section class="card" x-show="site.state!=='deleting'">
+                        <h3>{{t .Lang "proxy.settings"}}</h3>
+                        <dl>
+                            <dt>{{t .Lang "proxy.destination"}}</dt>
+                            <dd><template x-for="r in site.config.routes" :key="r.id"><div x-text="r.path+' → '+r.upstream.url"></div></template></dd>
+                            <dt>{{t .Lang "proxy.log_mode"}}</dt>
+                            <dd><span x-text="t(({off:'proxy.log_off',detail:'proxy.log_detail',full:'website.access_log_full',error_only:'website.access_log_error_only'})[site.config.log_mode]||'proxy.log_basic')"></span> · <a class="text-blue-400" :href="'/{{.RandomSuffix}}/log-analysis?site_id='+encodeURIComponent(site.id)">{{t .Lang "nav.log_analysis"}}</a></dd>
+                            <dt>{{t .Lang "proxy.upload"}}</dt><dd x-text="site.config.proxy.max_request_body_mib?site.config.proxy.max_request_body_mib+' MiB':t('proxy.unlimited')"></dd>
+                            <dt>{{t .Lang "proxy.health_label"}}</dt><dd x-text="healthSummary()" :class="{'text-green-400':healthResult()==='HEALTH_OK','text-amber-200':healthResult() && healthResult()!=='HEALTH_OK'}"></dd>
+                        </dl>
+                        <p x-show="changedTargets().length" class="text-amber-200 text-sm">{{t .Lang "proxy.changed_target"}} <button class="underline" @click="edit('switch')">{{t .Lang "proxy.review"}}</button></p>
+                        <p class="text-amber-200 text-sm" x-show="cdnInactive">{{t .Lang "proxy.cdn_inactive"}}</p>
+                        <div class="proxy-actions">
+                            <button class="btn-secondary" @click="check()" :title="t('proxy.test_hint')">{{t .Lang "proxy.check"}}</button>
+                            <button class="btn-secondary" @click="edit('settings')">{{t .Lang "proxy.modify"}}</button>
+                        </div>
+                        <div x-show="!panel && checks">{{template "proxy_checks" .}}</div>
+                    </section>
+                    <section class="card" x-show="site.state!=='deleting'">
+                        <h3>{{t .Lang "proxy.ssl"}}</h3>
+                        <dl>
+                            <dt>HTTPS</dt><dd x-text="site.ssl_expiry?(Date.parse(site.ssl_expiry)<=Date.now()?t('proxy.expired'):t('proxy.secure')):site.config.https?t('proxy.pending'):'HTTP'"></dd>
+                            <dt>{{t .Lang "proxy.source"}}</dt><dd x-text="site.ssl_source==='auto'?t('proxy.automatic'):site.ssl_source==='manual'?t('proxy.custom'):'—'"></dd>
+                            <dt>{{t .Lang "proxy.expiration"}}</dt><dd x-text="site.ssl_expiry?.slice(0,10)||'—'"></dd>
+                        </dl>
+                        <span class="text-amber-200" x-text="site.ssl_error"></span>
+                        <div class="proxy-actions"><button class="btn-secondary" @click="$refs.ssl.showModal()">{{t .Lang "proxy.ssl_manage"}}</button></div>
+                    </section>
+                </div>
+                {{template "site_logs" .}}
+                <div class="card proxy-bar">
+                    <div class="flex flex-wrap gap-3" x-show="site.state!=='deleting'">
+                        <button class="btn-secondary" @click="$refs.info.showModal();handoff()">{{t .Lang "proxy.handoff"}}</button>
+                        <button class="btn-secondary" @click="edit('switch')">{{t .Lang "proxy.switch"}}</button>
+                    </div>
+                    <button class="btn-danger" @click="write('delete')">{{t .Lang "proxy.delete"}}</button>
+                </div>
+                <template x-if="site && site.state!=='deleting' && control">
+                    <dialog x-ref="auth" @close="if(!control?.approval){setupControl(null);if($refs.setup)$refs.setup.open=false}" class="card proxy-dialog space-y-3" aria-label="{{t .Lang "proxy.grant"}}">
+                        <div class="proxy-bar">
+                            <h3>{{t .Lang "proxy.control_title"}} · <span x-text="site.config.application?.name || site.domain"></span></h3>
+                            {{template "proxy_close" .}}
+                        </div>
+                        <button class="text-sm text-red-400" x-show="control.approval" @click="manage('revoke')">{{t .Lang "proxy.control_revoke"}}</button>
+                        <p class="text-sm text-gray-400">{{t .Lang "proxy.control_tip"}}</p>
+                        <p x-show="control.approval" class="text-gray-300 whitespace-pre-wrap break-all" x-text="control.spec?describe(control.spec):t('proxy.control_unsafe')"></p>
+                        <template x-if="!control.approval">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-300" x-show="!proposals().length">{{t .Lang "proxy.control_manual"}}</p>
+                                <template x-for="r in proposals()" :key="r.id">
+                                    <div class="space-y-2">
+                                        <p class="text-sm text-amber-200 whitespace-pre-wrap break-all" x-text="t('proxy.control_source')+' · UID '+r.uid+' · '+describe(r.preview.proposal)"></p>
+                                        <button class="btn-secondary" @click="setupControl(r)">{{t .Lang "proxy.adopt"}}</button>
+                                    </div>
+                                </template>
+                                <details x-ref="setup" class="space-y-3">
+                                    <summary class="cursor-pointer text-blue-400" x-text="sourceID?t('proxy.control_setup'):t('proxy.manual_entry')"></summary>
+                                    <div class="grid gap-2 md:grid-cols-2">
+                                        <label>{{t .Lang "proxy.control_mode"}}
+                                            <select class="input-field" x-model="mode" :disabled="!!sourceID" @change="target='';entryPath='';jsonStatus=false">
+                                                <option value="bash">Bash</option>
+                                                <option value="executable">{{t .Lang "proxy.control_executable"}}</option>
+                                                <option value="python">Python 3</option>
+                                                <option value="systemd">systemd</option>
+                                                <option value="docker">{{t .Lang "proxy.control_container"}}</option>
+                                                <option value="compose">{{t .Lang "proxy.control_project"}}</option>
+                                                <option value="pm2">PM2</option>
+                                            </select>
+                                        </label>
+                                        <label>{{t .Lang "proxy.control_user"}}<input class="input-field" x-model.trim="maintainer" placeholder="root" autocomplete="off"></label>
+                                    </div>
+                                    <label class="block" x-show="fileMode()">{{t .Lang "proxy.control_path"}}
+                                        <input class="input-field" x-model.trim="entryPath" :readonly="!!sourceID" :placeholder="mode==='bash'?'/srv/app/manage.sh':mode==='python'?'/srv/app/manage.py':'/opt/myapp/manage'">
+                                    </label>
+                                    <label class="block" x-show="!fileMode()">{{t .Lang "proxy.control_target"}}
+                                        <input class="input-field" x-model.trim="target" :readonly="!!sourceID" :placeholder="mode==='systemd'?'myapp.service':'myapp'">
+                                    </label>
+                                    <select class="input-field" x-show="mode==='pm2'" x-model="pmPath" :disabled="!!sourceID">
+                                        <option>/usr/local/bin/pm2</option><option>/usr/bin/pm2</option>
+                                    </select>
+                                    <p class="text-sm text-amber-200" x-show="mode==='systemd'">{{t .Lang "proxy.control_service_tip"}}</p>
+                                    <p class="text-sm text-amber-200" x-show="mode==='docker'||mode==='compose'">{{t .Lang "proxy.control_docker_tip"}}</p>
+                                    <p class="text-sm text-amber-200" x-show="mode==='pm2'">{{t .Lang "proxy.control_pm_tip"}}</p>
+                                    <p class="text-sm text-gray-300">{{t .Lang "proxy.control_test"}}</p>
+                                    <div class="flex flex-wrap gap-3">
+                                        <template x-for="a in available" :key="a">
+                                            <label><input type="checkbox" :value="a" x-model="allowed" :disabled="!!sourceID"> <span x-text="controlLabel(a)"></span></label>
+                                        </template>
+                                        <label x-show="fileMode() && allowed.includes('status')"><input type="checkbox" x-model="jsonStatus" :disabled="!!sourceID"> {{t .Lang "proxy.control_json"}}</label>
+                                    </div>
+                                    <div x-show="canApprove()" class="p-3 bg-gray-900">
+                                        <strong class="text-sm">{{t .Lang "proxy.control_preview"}}</strong>
+                                        <pre class="text-sm whitespace-pre-wrap break-all" x-text="canApprove()?describe(controlSpec()):''"></pre>
+                                    </div>
+                                    <p class="text-sm text-amber-200">{{t .Lang "proxy.control_risk"}}</p>
+                                    <button class="btn-primary" :disabled="!canApprove()" @click="manage('approve')">{{t .Lang "proxy.control_allow"}}</button>
+                                    <button class="btn-secondary" x-show="sourceID" @click="setupControl(null)">{{t .Lang "proxy.manual_entry"}}</button>
+                                </details>
+                            </div>
+                        </template>
+                    </dialog>
+                </template>
+                <dialog x-ref="ssl" class="card proxy-dialog space-y-3" aria-label="{{t .Lang "proxy.ssl_manage"}}" @close="cert='';key=''">
+                    <div class="proxy-bar"><h3>{{t .Lang "proxy.ssl_manage"}}</h3>{{template "proxy_close" .}}</div>
+                    <button class="btn-secondary" x-show="site.state==='active'" @click="write('auto')">{{t .Lang "proxy.auto"}}</button>
+                    <details x-show="site.state !== 'deleting'">
+                        <summary class="cursor-pointer text-blue-400">{{t .Lang "proxy.manual"}}</summary>
+                        <textarea class="input-field mt-3" x-model="cert" rows="3" placeholder="fullchain.pem" spellcheck="false"></textarea>
+                        <textarea class="input-field mt-2" x-model="key" rows="3" placeholder="privkey.pem" autocomplete="off" spellcheck="false"></textarea>
+                        <button class="btn-secondary" :disabled="!key || !cert" @click="write('manual')">{{t .Lang "proxy.manual"}}</button>
+                        <button class="btn-danger" x-show="site.config.https" @click="write('remove')">{{t .Lang "proxy.remove"}}</button>
+                    </details>
+                </dialog>
+                <dialog x-ref="info" class="card proxy-dialog space-y-3" aria-label="{{t .Lang "proxy.handoff"}}">
+                    <div class="proxy-bar"><h3>{{t .Lang "proxy.handoff"}}</h3>{{template "proxy_close" .}}</div>
+                    <template x-if="access">
+                        <div class="space-y-3">
+                            <dl class="space-y-2 text-sm">
+                                <dt class="text-gray-400">{{t .Lang "proxy.public_address"}}</dt>
+                                <dd class="break-all whitespace-pre-line" x-text="access.public_urls.join('\n') || t('proxy.no_address')"></dd>
+                                <dt class="text-gray-400">{{t .Lang "proxy.target"}}</dt>
+                                <dd class="font-mono whitespace-pre-wrap break-all" x-text="routeText(access)"></dd>
+                            </dl>
+                            <details>
+                                <summary class="cursor-pointer text-blue-400 text-sm">{{t .Lang "proxy.config_json"}}</summary>
+                                <textarea class="input-field font-mono text-sm mt-2" rows="9" readonly aria-label="{{t .Lang "proxy.config_json"}}" :value="JSON.stringify(access,null,2)" @focus="$el.select()"></textarea>
+                            </details>
+                            <p class="text-sm text-gray-400">{{t .Lang "proxy.transfer"}}</p>
+                            <button class="btn-secondary" :disabled="busy" @click="copyHandoff()">{{t .Lang "proxy.copy"}}</button>
+                            <details x-ref="promptPreview">
+                                <summary class="cursor-pointer text-blue-400 text-sm">{{t .Lang "proxy.prompt_preview"}}</summary>
+                                <textarea class="input-field text-sm mt-2" rows="10" readonly aria-label="{{t .Lang "proxy.prompt_preview"}}" :value="summary" @focus="$el.select()"></textarea>
+                            </details>
+                        </div>
+                    </template>
+                    <p x-show="!access" class="text-sm text-gray-400" x-text="busy?t('proxy.working'):error"></p>
+                </dialog>
+            </div>
+        </template>
+        <dialog x-ref="editor" @cancel="if(busy)$event.preventDefault()" x-init="if(!id)$el.show()" :class="id?'card proxy-dialog'+(panel==='domains'?' wide-editor':''):'proxy-new'" @close="cancelEdit()" aria-labelledby="proxy-editor-title">
+            <div class="proxy-bar" x-show="site">
+                <h3 id="proxy-editor-title" x-text="panel?t({domains:'proxy.domains',settings:'proxy.settings',switch:'proxy.switch'}[panel]):''"></h3>
+                {{template "proxy_close" .}}
+            </div>
+            <form class="proxy-form" :class="{'dns-layout':!id||panel==='domains'}" @submit.prevent="save()" @input="checks=null" @invalid.capture="revealInvalid($event)">
+                <div x-show="panel!=='settings'" class="card dns-top space-y-3">
+                    <div x-show="!id || panel==='switch'" class="space-y-3">
+                        <p x-show="panel==='switch'" class="text-sm text-gray-300 whitespace-pre-wrap break-all" x-text="currentRoutes()"></p>
+                        <template x-for="r in changedTargets()" :key="r.id">
+                            <p class="text-sm text-amber-200 whitespace-pre-wrap break-all" x-text="r.preview.config.application.name+' · UID '+r.uid+'\n'+routeText(r.preview.config)"></p>
+                        </template>
+                        <section x-show="registrations.length" class="space-y-2">
+                            <h3 class="label">{{t .Lang "proxy.discovered"}}</h3>
+                            <template x-for="r in registrations" :key="r.id">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button type="button" class="proxy-choice min-w-0 flex-1" :aria-pressed="selectedID===r.id ? 'true':'false'" @click="choose(r)">
+                                        <span>
+                                            <b x-text="[r.preview.config.application.name,r.preview.config.application.instance_name].filter(Boolean).join(' · ')"></b>
+                                            <small x-text="r.preview.config.routes[0].upstream.url+' · UID '+r.uid"></small>
+                                        </span>
+                                        <strong x-text="selectedID===r.id?'✓ '+t('proxy.selected'):t('proxy.select')"></strong>
+                                    </button>
+                                    <button type="button" class="text-xs text-red-300" @click="removeCandidate(r)">{{t .Lang "proxy.candidate_remove"}}</button>
+                                </div>
+                            </template>
+                        </section>
+                        <div class="flex flex-wrap items-center gap-3 text-sm">
+                            <button type="button" class="text-blue-400" :aria-expanded="importOpen" @click="importOpen=!importOpen" aria-controls="proxy-import">{{t .Lang "proxy.import"}}</button>
+                            <button type="button" x-show="form.config.application" class="text-gray-300 underline" @click="manual()">{{t .Lang "proxy.manual_entry"}}</button>
+                        </div>
+                        <div id="proxy-import" x-cloak x-show="importOpen" class="space-y-2">
+                            <input type="file" accept="application/json,.json" class="text-sm" @change="loadFile($event)">
+                            <textarea class="input-field font-mono" x-model="manifest" rows="3" placeholder="wp-panel-app.json" @input="preview=null"></textarea>
+                            <button type="button" class="btn-secondary" :disabled="!manifest" @click="readManifest()">{{t .Lang "proxy.preview"}}</button>
+                            <template x-if="preview">
+                                <div class="space-y-2">
+                                    <pre class="text-xs whitespace-pre-wrap break-all" style="max-height:12rem;overflow:auto" x-text="JSON.stringify(preview.config,null,2)"></pre>
+                                    <p class="text-amber-200 text-sm" x-show="preview.proposal">{{t .Lang "proxy.control_suggestion"}}</p>
+                                    <button type="button" class="btn-primary" @click="adopt()">{{t .Lang "proxy.adopt"}}</button>
+                                </div>
+                            </template>
+                        </div>
+                        <div x-show="form.config.application && !matchesSelection()" class="text-sm" role="status">
+                            <span class="text-blue-300 break-all" x-text="t('proxy.applied')+' '+(form.config.application?.name||'')+' · '+form.config.routes[0].upstream.url"></span>
+                        </div>
+                        <p class="text-amber-200 text-sm" x-show="ignoredManagement">{{t .Lang "proxy.ignore"}}</p>
+                    </div>
+                    <div x-show="!id || panel==='domains'" class="space-y-3">
+                        <label class="block"><span class="label">{{t .Lang "proxy.domain"}}</span>
+                            <input required class="input-field" x-model.trim="form.domain" placeholder="music.example.com">
+                        </label>
+                        <details class="space-y-2 mb-4" :open="!!aliases.trim()">
+                            <summary>{{t .Lang "proxy.alias_optional"}}</summary>
+                            <label class="block"><span class="label">{{t .Lang "proxy.alias"}}</span>
+                                <textarea class="input-field" rows="2" x-model="aliases"></textarea>
+                            </label>
+                        </details>
+                    </div>
+                </div>
+                <aside x-show="!id || panel==='domains'" class="card"><template x-if="!id || panel==='domains'">{{template "dns_guide" .}}</template></aside>
+                <div class="card dns-bottom space-y-4">
+                    <div x-show="panel!=='domains'" class="space-y-3">
+                        <template x-if="!site">
+                            <div>
+                                <p class="text-sm text-blue-300" x-show="form.config.requirements?.https">{{t .Lang "proxy.tls_required"}}</p>
+                                <label x-show="!form.config.requirements?.https" class="flex gap-2 items-center"><input type="checkbox" x-model="form.config.https">{{t .Lang "proxy.tls"}}</label>
+                            </div>
+                        </template>
+                        <details class="space-y-3" :open="!form.config.application" x-ref="targets">
+                            <summary x-show="form.config.application">{{t .Lang "proxy.connection"}}</summary>
+                            <p x-show="form.config.application" class="text-xs text-gray-400 break-all" x-text="[form.config.application?.instance_id,form.config.application?.version,selectedAt].filter(Boolean).join(' · ')"></p>
+                            <div>
+                                <h3 class="font-medium">{{t .Lang "proxy.target"}}</h3>
+                                <p class="text-sm text-amber-200">{{t .Lang "proxy.hint"}}</p>
+                            </div>
+                            <template x-for="(r,i) in form.config.routes" :key="r.id">
+                                <div class="space-y-2">
+                                    <input required class="input-field" x-model.trim="r.upstream.url" placeholder="http://127.0.0.1:18863" :aria-label="r.id">
+                                    <div class="flex items-center flex-wrap gap-3 text-sm" x-show="form.config.routes.length>1 || r.path!=='/'">
+                                        <input class="input-field" x-model="r.path" placeholder="/api/" required>
+                                        <label><input type="checkbox" x-model="r.strip_prefix"> {{t .Lang "proxy.strip"}}</label>
+                                        <button type="button" class="text-red-400" x-show="form.config.routes.length>1" @click="form.config.routes.splice(i,1)">{{t .Lang "proxy.drop"}}</button>
+                                    </div>
+                                </div>
+                            </template>
+                        </details>
+                        <details class="space-y-3" x-ref="options">
+                            <summary>{{t .Lang "proxy.advanced"}}</summary>
+                            <label class="block"><span class="label">{{t .Lang "proxy.log_mode"}}</span>
+                                <select class="input-field" x-model="form.config.log_mode">{{template "site_log_modes" .}}</select>
+                            </label>
+                            <p class="text-xs text-gray-400">{{t .Lang "proxy.log_help"}}</p>
+                            <label class="flex gap-2 items-center"><input type="checkbox" x-model="form.config.error_log"> {{t .Lang "proxy.native_error"}}</label>
+                            <p class="text-xs text-amber-200">{{t .Lang "proxy.native_hint"}}</p>
+                            <fieldset class="space-y-2 text-sm">
+                                <legend class="label">{{t .Lang "website.cdn_real_ip"}}</legend>
+                                <p class="text-gray-400">{{t .Lang "proxy.cdn_default"}}</p>
+                                <label class="flex items-center gap-2"><input type="checkbox" x-model="cdnEnabled" :disabled="!cdnLoaded"> {{t .Lang "proxy.cdn_enable"}}</label>
+                                <p x-show="cdnInactive" class="text-amber-200">{{t .Lang "proxy.cdn_inactive"}}</p>
+                                <div x-show="cdnEnabled" class="space-y-2">
+                                    <template x-for="g in cdnGroups" :key="g.id">
+                                        <label class="flex gap-2 items-center">
+                                            <input type="checkbox" :checked="cdnIDs.includes(g.id)" @change="toggleCDN(g,$event.target.checked)">
+                                            <span x-text="g.name+' · '+g.header_name"></span>
+                                        </label>
+                                    </template>
+                                    <p x-show="!cdnGroups.length">{{t .Lang "proxy.cdn_none"}}</p>
+                                </div>
+                            </fieldset>
+                            <div class="space-y-3">
+                                <button type="button" class="btn-secondary" @click="addRoute()">{{t .Lang "proxy.add"}}</button>
+                                <label class="block"><span class="label">{{t .Lang "proxy.body"}}</span>
+                                    <input type="number" min="0" required x-model.number="form.config.proxy.max_request_body_mib" class="input-field">
+                                </label>
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <template x-for="k in ['connect','read','send']" :key="k">
+                                        <label><span class="label" x-text="t({connect:'proxy.connect',read:'proxy.read',send:'proxy.send'}[k])"></span><input type="number" required min="1" max="86400" class="input-field" x-model.number="form.config.proxy[k+'_timeout_s']"></label>
+                                    </template>
+                                </div>
+                                <div class="flex flex-wrap gap-4 text-sm">
+                                    <label><input type="checkbox" x-model="form.config.proxy.websocket"> WebSocket</label>
+                                    <label><input type="checkbox" x-model="form.config.proxy.request_buffering"> {{t .Lang "proxy.request"}}</label>
+                                    <label><input type="checkbox" x-model="form.config.proxy.response_buffering"> {{t .Lang "proxy.response"}}</label>
+                                </div>
+                            </div>
+                            <label class="block"><span class="label">{{t .Lang "proxy.health"}}</span>
+                                <input class="input-field" placeholder="/api/health" x-model.trim="health.path">
+                            </label>
+                            <div class="flex items-center flex-wrap gap-3" x-show="health.path">
+                                <select class="input-field" x-model="health.route_id"><template x-for="r in form.config.routes" :key="r.id"><option :value="r.id" x-text="r.id+' · '+r.path"></option></template></select>
+                                <label><span class="label">{{t .Lang "proxy.status"}}</span><input class="input-field" type="number" min="200" max="599" x-model.number="health.expected_status"></label>
+                                <label><input type="checkbox" :checked="health.expect?.value===true" @change="health.expect=$event.target.checked?{type:'json',value:true}:undefined"> {{t .Lang "proxy.boolean"}}</label>
+                            </div>
+                            <template x-if="!id">
+                                {{template "proxy_notes" .}}
+                            </template>
+                        </details>
+                    </div>
+                    <template x-if="id && panel==='domains'">
+                        {{template "proxy_notes" .}}
+                    </template>
+                    <p x-show="cdnEnabled && cdnCompatible()" class="text-amber-200 text-sm">{{t .Lang "proxy.cdn_warning"}}</p>
+                    <div class="flex gap-3">
+                        <button x-show="panel!=='domains'" type="button" class="btn-secondary" :title="t('proxy.test_hint')" @click="check()">{{t .Lang "proxy.check"}}</button>
+                        <button type="submit" class="btn-primary">{{t .Lang "proxy.save"}}</button>
+                    </div>
+                    {{template "proxy_checks" .}}
+                </div>
+            </form>
+        </dialog>
+    </fieldset>
+</div>
+{{template "site_log_script" .}}
+<script>
+function proxyEditor(){
+    const prefix=document.body.dataset.panelPrefix, base='/proxy/sites';
+    const request=(path,options={})=>api(path,{...options,suppressToast:true});
+    const notify=(message,type,persistent=false)=>showToast(message,type,{
+        host:document.querySelector('.proxy-dialog:modal')||document.body,persistent
+    });
+    const ask=message=>confirmModal(message,{topLayer:true});
+    const clone=obj=>JSON.parse(JSON.stringify(obj));
+    const defaults=()=>({log_mode:"basic",log_retention_days:7,error_log:true,https:true,routes:[{id:'root',path:'/',upstream:{url:''}}],proxy:{max_request_body_mib:0,websocket:true,connect_timeout_s:10,read_timeout_s:300,send_timeout_s:300}});
+    const routes=c=>c.routes.map(r=>r.path+' → '+r.upstream.url).join('\n');
+    return {
+        ...siteLogViewer(base),
+        accessLogMode:'basic',logRetentionDays:7,
+        setAccessLogMode(mode){return this.saveLogOptions({log_mode:mode})},
+        saveLogRetention(){return this.saveLogOptions({log_retention_days:this.logRetentionDays})},
+        async setErrorLog(input){
+            await this.saveLogOptions({error_log:input.checked});
+            input.checked=this.site.config.error_log;
+        },
+        async saveLogOptions(changes){
+            const {log_mode,log_retention_days,error_log}=this.site.config;
+            try{
+                if(!Number.isInteger(this.logRetentionDays)||this.logRetentionDays<1||this.logRetentionDays>365){
+                    notify(t('proxy.invalid'),'error');return;
+                }
+                await this.write('logs',{config:{log_mode,log_retention_days,error_log,...changes}});
+            }finally{
+                this.accessLogMode=this.site.config.log_mode;
+                this.logRetentionDays=this.site.config.log_retention_days;
+            }
+        },
+        id:location.pathname.includes('/websites/proxy/')?location.pathname.split('/').pop():'',
+        cdnLoaded:false,cdnEnabled:false,cdnInactive:false,cdnGroups:[],cdnIDs:[],
+        get domain(){return this.form.domain},
+        get sslEnabled(){return this.form.config.https},
+        selectedID:'',selectedAt:'',ignoredManagement:false,importOpen:false,
+        site:null, registrations:[], preview:null, manifest:'', aliases:'', checks:null,
+        cert:'',key:'',access:null,busy:false,error:'',
+        form:{domain:'',note:'',expires_at:'',config:defaults()},
+        health:{path:'',expected_status:200,route_id:'root'},
+        control:null, sourceID:'', maintainer:'', mode:'bash',entryPath:'',target:'',pmPath:'/usr/local/bin/pm2',jsonStatus:false,
+        available:['status','start','stop','restart'], allowed:[], poll:null, lost:false, imported:null,
+        panel:'', savedImport:null,
+        edit(panel,dns=false){
+            this.panel=panel;this.error='';this.checks=null;
+            this.savedImport=this.imported;
+            this.$refs.targets.open=panel==='settings'||!this.form.config.application;
+            this.$refs.options.open=false;
+            this.$nextTick(()=>{
+                this.$refs.editor.showModal();
+                this.$refs.editor.scrollTop=0;
+                if(dns){
+                    const toggle=this.$refs.editor.querySelector('.dns-toggle');
+                    if(toggle?.getAttribute('aria-expanded')!=='true')toggle?.click();
+                    this.$refs.editor.querySelector('aside').scrollIntoView({block:'nearest'});
+                }
+            });
+        },
+        cancelEdit(){
+            if(!this.site)return;
+            this.imported=this.savedImport;this.savedImport=null;
+            this.panel='';this.selectedID='';this.selectedAt='';this.preview=null;
+            this.manifest='';this.importOpen=false;this.error='';
+            this.fill(this.site);
+        },
+        routeText:routes,
+        currentRoutes(){return this.site?t('proxy.previous')+' · '+routes(this.site.config):''},
+        changedTargets(){
+            const app=this.site?.config.application;
+            if(!app?.instance_id)return [];
+            return this.registrations.filter(r=>{
+                const c=r.preview.config;
+                return c.application?.id===app.id && c.application.instance_id===app.instance_id && routes(c)!==routes(this.site.config);
+            });
+        },
+        hasStatus(){
+            const j=this.control?.last;
+            return !this.lost&&j?.action==='status'&&['running','stopped','degraded'].includes(j.result);
+        },
+        lastStatus(){
+            if(!this.hasStatus())return t('proxy.unchecked');
+            const j=this.control.last;
+            return this.controlLabel(j.result)+' · '+new Date(j.at).toLocaleString();
+        },
+        healthResult(){
+            const health=this.site.config.health;
+            if(!health?.path||this.panel)return;
+            return this.checks?.routes?.find(r=>r.route_id===(health.route_id||this.site.config.routes[0].id))?.code;
+        },
+        healthSummary(){
+            if(!this.site.config.health?.path)return t('proxy.unset');
+            const code=this.healthResult();
+            if(!code)return t('proxy.unchecked');
+            return t(code==='HEALTH_OK'?'proxy.healthy':'proxy.unhealthy');
+        },
+        proposals(){
+            const app=this.site.config.application;
+            return [...this.registrations,...(this.imported?[this.imported]:[])].filter(r=>{
+                const c=r.preview.config;
+                return r.preview.proposal && c.application?.id===app?.id && c.application?.instance_id===app?.instance_id && routes(c)===routes(this.site.config);
+            })
+        },
+        fileMode(){return ['bash','executable','python'].includes(this.mode)},
+        canApprove(){return this.allowed.length>0&&this.maintainer&&(this.fileMode()?this.entryPath.lastIndexOf('/')>0&&this.entryPath.startsWith('/')&&!this.entryPath.endsWith('/'):!!this.target)},
+        controlSpec(){
+            const json=this.fileMode()&&this.jsonStatus&&this.allowed.includes('status');
+            const m={suggested_user:this.maintainer,actions:Object.fromEntries(this.allowed.map(a=>[a,json&&a==='status'?[a,'--json']:[a]]))};
+            if(json)m.status_format='json-v1';
+            if(this.fileMode()){
+                const i=this.entryPath.lastIndexOf('/');
+                m.working_directory=this.entryPath.slice(0,i);
+                const file='./'+this.entryPath.slice(i+1);
+                if(this.mode==='executable')m.program=file;
+                else {m.program=this.mode==='python'?'/usr/bin/python3':'/usr/bin/bash';m.arguments=[file]}
+            }else{
+                m.unit=this.target;
+                m.program=this.mode==='systemd'?'/usr/bin/systemctl':this.mode==='pm2'?this.pmPath:'/usr/bin/docker';
+                if(this.mode==='compose')m.arguments=['compose'];
+            }
+            return m;
+        },
+        describe(m){
+            const prefix=[m.suggested_user||'?',m.working_directory||m.unit].join(' · ');
+            const commands=Object.entries(m.actions).map(([a,args])=>{
+                if(m.working_directory)return [m.program,...(m.arguments||[]),...args].join(' ');
+                if(m.program.endsWith('/docker'))return [m.arguments?.length?'Compose':'Docker',m.unit,this.controlLabel(a)].join(' · ');
+                if(m.program.endsWith('/pm2'))return [m.program,m.unit,this.controlLabel(a)].join(' · ');
+                return [m.program,a==='status'?'show':a,m.unit].join(' ');
+            });
+            return [prefix,...commands].join('\n');
+        },
+        setupControl(r){
+            const m=r?.preview.proposal;
+            this.sourceID=r?.id||'';this.maintainer=m?.suggested_user||(m?.program==='/usr/bin/systemctl'?'root':'');
+            this.mode=!m?'bash':m.program.startsWith('./')?'executable':m.program.endsWith('/python3')?'python':m.program.endsWith('/systemctl')?'systemd':m.program.endsWith('/docker')?(m.arguments?.length?'compose':'docker'):m.program.endsWith('/pm2')?'pm2':'bash';
+            this.entryPath=m?.working_directory?m.working_directory+'/'+(this.mode==='executable'?m.program:m.arguments[0]).slice(2):'';
+            this.target=m?.unit||'';this.pmPath=this.mode==='pm2'?m.program:'/usr/local/bin/pm2';
+            this.jsonStatus=m?.status_format==='json-v1';
+            this.available=m?Object.keys(m.actions):['status','start','stop','restart'];this.allowed=m?[...this.available]:[];
+            if(this.$refs.setup)this.$refs.setup.open=true;
+        },
+        controlLabel(code){
+            const keys={
+                status:'proxy.control_status',
+                start:'proxy.control_start',
+                stop:'proxy.control_stop',
+                restart:'proxy.control_restart',
+                pending:'proxy.control_pending',
+                completed:'proxy.control_completed',
+                running:'proxy.control_running',
+                stopped:'proxy.control_stopped',
+                degraded:'proxy.control_degraded',
+                failed:'proxy.control_failed',
+                app_busy:'proxy.control_app_busy',
+                unknown:'proxy.control_unknown',
+                timeout:'proxy.control_timeout',
+                changed:'proxy.control_recheck',
+                permission:'proxy.control_permission',
+                runtime:'proxy.control_runtime',
+            };
+            return t(keys[code]||'proxy.control_unknown');
+        },
+        jobText(){
+            if(this.lost)return t('proxy.control_lost');
+            const j=this.control.last;
+            return j?[t('proxy.control_last'),new Date(j.at).toLocaleString(),this.controlLabel(j.action),this.controlLabel(j.result)].join(' · '):'';
+        },
+        destroy(){clearTimeout(this.poll)},
+        async refreshControl(expected=''){
+            clearTimeout(this.poll);
+            const c=(await request(base+'/'+this.id+'/management')).data;
+            this.control=c;this.lost=!!expected&&c.last?.id!==expected;
+            if(c.last?.result==='pending')this.poll=setTimeout(()=>this.refreshControl(c.last.id).catch(()=>{this.lost=true}),1500);
+        },
+        async manage(action){
+            const c=this.control,body={action,approval:c.approval,revision:this.site.revision};
+            let msg=action==='approve'?t('proxy.control_allow'):action==='revoke'?t('proxy.control_revoke'):this.controlLabel(action);
+            if(action==='approve'){
+                if(!this.canApprove()){notify(t('proxy.control_invalid'),'error');return}
+                body.proposal=this.controlSpec();
+                if(this.sourceID&&this.sourceID!=='import')body.registration=this.sourceID;
+                msg+='\n'+this.describe(body.proposal)+'\n'+t('proxy.control_risk');
+            }
+            if(action!=='status'&&!await ask(msg+'\n\n'+t('proxy.control_impact')+'\n'+c.domains.join(', ')))return;
+            this.run(async()=>{
+                const j=(await request(base+'/'+this.id+'/management',{method:'POST',body})).data;
+                if(action==='approve'||action==='revoke')this.$refs.auth.close();
+                this.checks=null;
+                await this.refreshControl(j?.id);
+            });
+        },
+        async run(fn){
+            if(this.busy)return;
+            this.busy=true;this.error='';
+            let progress;
+            const delay=setTimeout(()=>{progress=notify(t('proxy.working'),'info',true)},400);
+            try{
+                await fn();
+            }catch(e){
+                this.error=e.message;
+                if(!this.id||this.site)notify(e.message,'error');
+            }finally{
+                clearTimeout(delay);
+                progress?.remove();
+                this.busy=false;
+            }
+        },
+        async init(){
+            await this.run(async()=>{
+                if(this.id)this.fill((await request(base+'/'+encodeURIComponent(this.id))).data,true);
+                this.registrations=(await request('/proxy/registrations')).data;
+                this.cdnGroups=(await request('/security/cdn-realip-groups')).data.filter(g=>g.enabled&&g.provider!=='cloudflare');
+                this.cdnLoaded=true;this.syncCDN();if(this.id)await this.refreshControl();
+            });
+        },
+        async removeCandidate(r){
+            if(!await ask(r.preview.config.application.name+' · '+r.preview.config.routes[0].upstream.url+' · UID '+r.uid+'\n\n'+t('proxy.candidate_confirm')))return;
+            return this.run(async()=>{
+                await request('/proxy/registrations/'+encodeURIComponent(r.id),{method:'DELETE',body:{revision:r.revision}});
+                if(this.selectedID===r.id){this.selectedID='';this.selectedAt=''}
+                this.registrations=this.registrations.filter(item=>item.id!==r.id);
+                if(this.sourceID===r.id)this.setupControl(null);
+                if(this.id)await this.refreshControl();
+                notify(t('proxy.candidate_removed'),'success');
+            });
+        },
+        syncCDN(){
+            const saved=this.form.config.cdn_realip_group_ids||[];
+            this.cdnIDs=saved.filter(id=>this.cdnGroups.some(g=>g.id===id));
+            this.cdnEnabled=this.cdnIDs.length>0;
+            this.cdnInactive=saved.length!==this.cdnIDs.length;
+        },
+        cdnCompatible(){return this.cdnGroups.some(g=>this.cdnIDs.includes(g.id)&&!g.ip_ranges.trim())},
+        toggleCDN(g,on){
+            if(!on){this.cdnIDs=this.cdnIDs.filter(id=>id!==g.id);return}
+            if(!g.ip_ranges.trim()||this.cdnCompatible())this.cdnIDs=[];
+            this.cdnIDs.push(g.id);
+        },
+        fill(s,refreshLogs=false){
+            if(!this.matchesSelection()||routes(s.config)!==routes(this.form.config)) {
+                this.selectedID='';this.selectedAt='';
+            }
+            this.ignoredManagement=false;
+            this.site=s;
+            this.accessLogMode=s.config.log_mode;
+            this.logRetentionDays=s.config.log_retention_days;
+            if(refreshLogs)this.selectLogType(this.logType);
+            this.aliases=s.aliases.join('\n');
+            this.form={domain:s.domain,note:s.note,expires_at:s.expires_at,config:clone(s.config)};
+            this.sync();this.access=null;if(this.cdnLoaded)this.syncCDN();
+        },
+        sync(){
+            const c=this.form.config;c.log_mode||="basic";c.proxy.websocket??=true;
+            this.health=c.health||{path:'',expected_status:200,route_id:c.routes[0].id};
+            this.checks=null;
+        },
+        revealInvalid(e){
+            for(let el=e.target.parentElement;el&&el!==e.currentTarget;el=el.parentElement){
+                if(el.tagName==='DETAILS')el.open=true;
+            }
+        },
+        matchesSelection(){
+            const entry=this.registrations.find(r=>r.id===this.selectedID);
+            return entry&&routes(entry.preview.config)===routes(this.form.config);
+        },
+        choose(r){
+            if(this.selectedID!==r.id||!this.matchesSelection())this.adopt(r.preview,r);
+        },
+        logOptions(){
+            const {log_mode,log_retention_days,error_log}=this.form.config;
+            return {log_mode,log_retention_days,error_log};
+        },
+        manual(){
+            this.selectedID='';this.selectedAt='';this.ignoredManagement=false;this.imported=null;
+            this.form.config={...defaults(),...this.logOptions()};if(this.site)this.form.config.https=this.site.config.https;this.sync();this.importOpen=false;
+        },
+        adopt(source=this.preview,registration=null){
+            const c=clone(source.config);
+            Object.assign(c,this.logOptions());
+            if(this.site&&c.requirements?.https&&!this.site.config.https){
+                notify(t('proxy.tls_first'),'error');return;
+            }
+            if(this.site)c.https=this.site.config.https;
+            this.selectedID=registration?.id||'';
+            this.selectedAt=registration?.updated_at?.slice(0,16)||'';
+            this.imported=!registration&&source.proposal?{preview:clone(source),id:'import',uid:'JSON'}:null;
+            this.ignoredManagement=!!source.management_ignored;
+            this.form.config=c;this.sync();this.preview=null;this.manifest='';
+            this.importOpen=false;
+            this.$refs.targets.open=!c.application;this.$refs.options.open=false;
+        },
+        addRoute(){
+            const list=this.form.config.routes;
+            let i=list.length;while(list.some(r=>r.id==='route'+i))i++;
+            list.push({id:'route'+i,path:'/api/',upstream:{url:''}});
+        },
+        async loadFile(e){
+            const f=e.target.files[0];if(!f)return;
+            if(f.size>65536){notify(t('proxy.limit'),'error');return}
+            this.preview=null;this.manifest=await f.text();await this.readManifest();
+        },
+        readManifest(){return this.run(async()=>{
+            this.preview=(await request('/proxy/preview',{method:'POST',body:this.manifest,headers:{'Content-Type':'application/json'}})).data;
+        })},
+        draft(){
+            const d=clone(this.form);
+            d.config.cdn_realip_group_ids=this.cdnLoaded?(this.cdnEnabled?[...this.cdnIDs]:[]):(this.site?.config.cdn_realip_group_ids||[]);
+            d.aliases=this.aliases.split(/\r?\n/).map(a=>a.trim()).filter(Boolean);
+            d.config.health=this.health.path?clone(this.health):undefined;
+            return d;
+        },
+        check(){return this.run(async()=>{this.checks=(await request('/proxy/check',{method:'POST',body:{id:this.id,draft:this.draft()}})).data})},
+        handoff(){
+            this.access=null;
+            return this.run(async()=>{
+                this.access=(await request(base+'/'+this.id+'/access-info')).data;
+            });
+        },
+        get summary(){
+            if(!this.access)return '';
+            return [
+                t('proxy.ai',{version:{{.PanelVersion}}}),
+                {{.ProxyCapabilities}},
+                t('proxy.access_snapshot'),
+                JSON.stringify(this.access,null,2)
+            ].join('\n\n');
+        },
+        async copyHandoff(){
+            if(!this.summary || this.busy)return;
+            try{
+                await navigator.clipboard.writeText(this.summary);
+                notify(t('dns.copied'),'success');
+            }catch{
+                this.$refs.promptPreview.open=true;
+                this.$refs.promptPreview.querySelector('textarea').select();
+                notify(t('dns.copy_failed'),'error');
+            }
+        },
+        async save(){
+            if(this.cdnEnabled&&!this.cdnIDs.length){notify(t('proxy.cdn_pick'),'error');return}
+            const d=this.draft();
+            const old=this.site?t('proxy.previous')+'\n'+[this.site.domain,...this.site.aliases].join(', ')+'\n'+routes(this.site.config)+'\n\n':'';
+            const msg=old+t('proxy.next')+'\n'+[d.domain,...d.aliases].join(', ')+'\n'+routes(d.config)+'\n\n'+t(d.config.https?'proxy.confirm':'proxy.http');
+            const cdn=this.cdnGroups.filter(g=>this.cdnEnabled&&this.cdnIDs.includes(g.id));
+            const info=cdn.length?'\n\n'+cdn.map(g=>g.name+' · '+g.header_name).join(', ')+(this.cdnCompatible()?'\n'+t('proxy.cdn_warning'):''):'';
+            if(await ask(msg+info))return this.write(this.id?'edit':'create',d);
+        },
+        async write(action,draft){
+            if(this.control?.approval&&action==='edit'&&(!draft||JSON.stringify(draft.config.routes)!==JSON.stringify(this.site.config.routes)||draft.config.application?.instance_id!==this.site.config.application?.instance_id||draft.config.application?.id!==this.site.config.application?.id)&&!await ask(t('proxy.control_unbind')))return;
+            if(action==='delete'&&!await ask(t('proxy.remove_warning')))return;
+            if(action==='remove'&&!await ask(t('proxy.cert_warning')))return;
+            const certificate=['auto','manual','remove'].includes(action);
+            const url=base+(this.id?'/'+encodeURIComponent(this.id):'')+(certificate?'/certificate':'');
+            const method=certificate||action==='create'?'POST':action==='delete'?'DELETE':'PUT';
+            const body={action,revision:this.site?.revision||0,draft};
+            if(action==='manual'){body.certificate=this.cert;body.key=this.key;this.cert='';this.key=''}
+            return this.run(async()=>{
+                const s=(await request(url,{method,body})).data;
+                if(action==='delete'){location.assign(prefix+'/websites');return}
+                if(!this.id){this.id=s.id;history.replaceState(null,'',prefix+'/websites/proxy/'+s.id)}
+                this.savedImport=this.imported;
+                if(this.$refs.editor.open)this.$refs.editor.close();
+                if(this.$refs.ssl?.open)this.$refs.ssl.close();
+                this.fill(s,true);
+                this.setupControl(null);
+                try{await this.refreshControl()}catch(e){this.control=null;throw e}
+                notify(s.ssl_error||t('proxy.updated'),s.ssl_error?'error':'success');
+            });
+        }
+    }
+}
+</script>
+{{end}}
+
+{{define "proxy_close"}}
+<button type="button" class="text-gray-400 hover:text-white text-xl" aria-label="{{t .Lang "dns.close"}}" @click="$el.closest('dialog').close()">&times;</button>
+{{end}}
+
+{{define "proxy_checks"}}
+<template x-if="checks">
+    <div class="space-y-1 text-sm">
+        <p x-show="checks.related_domains?.length" class="text-amber-200" x-text="t('proxy.shared')+' '+checks.related_domains?.join(', ')"></p>
+        <p x-show="checks.saved_entry" x-text="checks.saved_entry ? 'DNS · '+checks.saved_entry.dns+' / TLS · '+checks.saved_entry.tls+' / '+checks.saved_entry.entry : ''"></p>
+        <template x-for="c in checks.routes" :key="c.route_id">
+            <p :class="['HEALTH_OK','CONNECTED'].includes(c.code)?'text-green-400':'text-amber-200'" x-text="c.route_id+' · '+c.code+' · '+(c.http_status||'TCP')+' · '+c.latency_ms+' ms'"></p>
+        </template>
+    </div>
+</template>
+{{end}}
+
+{{define "proxy_notes"}}
+<div class="grid md:grid-cols-2 gap-3">
+    <label><span class="label">{{t .Lang "proxy.note"}}</span><input class="input-field" maxlength="255" x-model="form.note"></label>
+    <label><span class="label">{{t .Lang "proxy.date"}}</span><input type="date" class="input-field" x-model="form.expires_at"></label>
+</div>
+{{end}}

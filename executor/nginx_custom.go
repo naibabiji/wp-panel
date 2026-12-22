@@ -134,6 +134,9 @@ func executeSetAccessLogMode(task *Task) TaskResult {
 		return taskFailure("CDN 真实 IP 配置无效", err)
 	}
 	nginxData.AccessLogMode = payload.Mode
+	if payload.ErrorLog != nil {
+		nginxData.NginxErrorLog = boolInt(*payload.ErrorLog)
+	}
 
 	nginxConfig, err := engine.RenderNginxConfig(nginxData)
 	if err != nil {
@@ -141,23 +144,17 @@ func executeSetAccessLogMode(task *Task) TaskResult {
 		return taskFailure("渲染 Nginx 配置失败", err)
 	}
 
-	if err := persistAccessLogMode(site.ID, payload.Mode); err != nil {
+	if err := persistAccessLogMode(site.ID, payload.Mode, nginxData.NginxErrorLog); err != nil {
 		return taskFailure("保存访问日志模式失败", err)
 	}
 
 	if err := applyAccessLogNginx(engine, nginxConfig, site.NginxConfPath,
 		nginxEnabledPath(cfg, site.NginxConfPath, site.Domain)); err != nil {
 		log.Printf("应用 Nginx 配置失败: %v", err)
-		if restoreErr := persistAccessLogMode(site.ID, site.AccessLogMode); restoreErr != nil {
+		if restoreErr := persistAccessLogMode(site.ID, site.AccessLogMode, site.NginxErrorLog); restoreErr != nil {
 			return TaskResult{Success: false, Message: "应用 Nginx 配置失败，访问日志状态恢复失败，请人工检查"}
 		}
 		return taskFailure("应用 Nginx 配置失败", err)
-	}
-
-	// Clear log file when turning off
-	if payload.Mode == "off" {
-		logFile := filepath.Join(site.LogDir, "access.log")
-		os.WriteFile(logFile, []byte{}, 0644)
 	}
 
 	modeLabels := map[string]string{
@@ -172,9 +169,9 @@ func executeSetAccessLogMode(task *Task) TaskResult {
 	return TaskResult{Success: true, Message: msg}
 }
 
-func saveAccessLogMode(siteID int, mode string) error {
+func saveAccessLogMode(siteID int, mode string, errorLog int) error {
 	result, err := database.GetDB().Exec(
-		"UPDATE websites SET access_log_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", mode, siteID,
+		"UPDATE websites SET access_log_mode = ?, nginx_error_log=?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", mode, errorLog, siteID,
 	)
 	if err != nil {
 		return err

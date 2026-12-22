@@ -391,7 +391,7 @@ func TestAIDevelopmentHandoffDescribesSiteAndPanelBoundaries(t *testing.T) {
 		LogDir: "/www/wwwlogs/example.com", PHPPoolPath: "/etc/php/8.3/fpm/pool.d/wp_example.conf",
 		NginxConfPath: "/etc/nginx/sites-available/wp_example.conf",
 	}, "SHA256:test", time.Date(2026, 9, 15, 1, 2, 3, 0, time.UTC))
-	for _, required := range []string{"Panel version:", "Generated at: 2026-09-15T01:02:03Z", "Site: example.com", "WebRoot: /var/www/example", "Site PHP-FPM pool config: /etc/php/8.3/fpm/pool.d/wp_example.conf (read-only, managed by WP Panel)", "Site Nginx config: /etc/nginx/sites-available/wp_example.conf (read-only, managed by WP Panel)", "Site log directory: /www/wwwlogs/example.com", "php_admin_value", "CLI PHP and the global php.ini", "server-side handoff", "authoritative", "WP-PANEL-CAPABILITIES.md", "aaPanel/BT Panel", "cannot coexist", "ask the user to check the documented WP Panel page"} {
+	for _, required := range []string{"Panel version:", "Generated at: 2026-09-15T01:02:03Z", "Site: example.com", "WebRoot: /var/www/example", "Site PHP-FPM pool config: /etc/php/8.3/fpm/pool.d/wp_example.conf (read-only, managed by WP Panel)", "Site Nginx config: /etc/nginx/sites-available/wp_example.conf (read-only, managed by WP Panel)", "Site log directory: /www/wwwlogs/example.com", "PHP and SSH share this account", "php_admin_value", "CLI PHP and the global php.ini", "server-side handoff", "authoritative", "WP-PANEL-CAPABILITIES.md", "aaPanel/BT Panel", "cannot coexist", "ask the user to check the documented WP Panel page"} {
 		if !strings.Contains(handoff, required) {
 			t.Fatalf("handoff missing %q: %s", required, handoff)
 		}
@@ -441,6 +441,9 @@ func TestAIDevelopmentCapabilitiesDescribePanelWorkflowsAndLimits(t *testing.T) 
 		"CDN Real IP",
 		"Request protection and banned IPs",
 		"Managed software and server state",
+		"PHP-FPM pending connection count",
+		"Restarting interrupts requests across sites",
+		"Sustained per-site PHP-FPM congestion",
 		"Site migration",
 		"WP Panel currently has no confirmed entry",
 	} {

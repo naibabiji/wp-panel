@@ -603,12 +603,7 @@ func executeRenewSSL(task *Task) TaskResult {
 	cfg := config.AppConfig
 	db := database.GetDB()
 
-	rows, err := db.Query(
-		`SELECT id, name, domain, aliases, status, system_user, web_root, document_root_subdir, log_dir,
-		        db_name, db_user, php_pool_path, nginx_conf_path, site_type, ssl_enabled,
-		        ssl_cert_path, ssl_key_path, ssl_cert_source, template_version, ssl_expires_at
-		 FROM websites WHERE ssl_enabled = 1 AND ssl_cert_path != ''`,
-	)
+	rows, err := db.Query(`SELECT id,domain,status,ssl_cert_path,ssl_cert_source FROM websites WHERE ssl_enabled=1 AND ssl_cert_path!=''`)
 	if err != nil {
 		log.Printf("查询SSL站点失败: %v", err)
 		return TaskResult{Success: false, Message: "查询SSL站点失败"}
@@ -622,23 +617,10 @@ func executeRenewSSL(task *Task) TaskResult {
 
 	for rows.Next() {
 		var w models.Website
-		var aliases string
-		var status string
-		var sslEnabled int
-		var sslExpiresAt *time.Time
-		if scanErr := rows.Scan(
-			&w.ID, &w.Name, &w.Domain, &aliases, &status, &w.SystemUser,
-			&w.WebRoot, &w.DocumentRootSubdir, &w.LogDir, &w.DBName, &w.DBUser, &w.PHPPoolPath,
-			&w.NginxConfPath, &w.SiteType, &sslEnabled, &w.SSLCertPath, &w.SSLKeyPath, &w.SSLCertSource,
-			&w.TemplateVersion, &sslExpiresAt,
-		); scanErr != nil {
+		if scanErr := rows.Scan(&w.ID, &w.Domain, &w.Status, &w.SSLCertPath, &w.SSLCertSource); scanErr != nil {
 			failed = append(failed, w.Domain+"(读取失败)")
 			continue
 		}
-		w.Aliases = aliases
-		w.Status = models.WebsiteStatus(status)
-		w.SSLEnabled = sslEnabled == 1
-		w.SSLExpiresAt = sslExpiresAt
 		if !sslAutoRenewalEligible(&w) {
 			continue
 		}
@@ -662,17 +644,17 @@ func executeRenewSSL(task *Task) TaskResult {
 			failed = append(failed, w.Domain+"(网站正在执行其它维护操作)")
 			continue
 		}
-		currentStatus, statusErr := readSiteConfigurationStatus(w.ID)
+		current, statusErr := loadNginxWebsite(w.ID)
 		if statusErr != nil {
 			ReleaseSiteOpLock(w.ID)
 			failed = append(failed, w.Domain+"(检查网站状态失败)")
 			continue
 		}
-		w.Status = currentStatus
-		if !sslAutoRenewalEligible(&w) {
+		if !current.SSLEnabled || current.Domain != w.Domain || current.SSLCertPath != w.SSLCertPath || !sslAutoRenewalEligible(&current) {
 			ReleaseSiteOpLock(w.ID)
 			continue
 		}
+		w = current
 		locked, lockErr := SiteMigrationLocked(context.Background(), w.ID, w.Domain)
 		if lockErr != nil || locked {
 			ReleaseSiteOpLock(w.ID)
@@ -729,6 +711,9 @@ func executeRenewSSL(task *Task) TaskResult {
 		log.Printf("遍历SSL站点失败: %v", err)
 	}
 
+	proxyRenewed, proxyFailed := renewProxySites(renewThreshold)
+	renewed = append(renewed, proxyRenewed...)
+	failed = append(failed, proxyFailed...)
 	msg := fmt.Sprintf("续期完成。成功: %d", len(renewed))
 	if len(failed) > 0 {
 		msg += "; 失败: " + strings.Join(failed, ", ")

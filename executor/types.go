@@ -8,6 +8,7 @@ import (
 type TaskType string
 
 const (
+	TaskProxyChange          TaskType = "proxy_change"
 	TaskCreateSite           TaskType = "create_site"
 	TaskDeleteSite           TaskType = "delete_site"
 	TaskPauseSite            TaskType = "pause_site"
@@ -130,8 +131,9 @@ type SaveNginxCustomPayload struct {
 }
 
 type SetAccessLogModePayload struct {
-	Site *models.Website `json:"-"`
-	Mode string          `json:"mode"`
+	ErrorLog *bool
+	Site     *models.Website `json:"-"`
+	Mode     string          `json:"mode"`
 }
 
 type SetCDNRealIPPayload struct {

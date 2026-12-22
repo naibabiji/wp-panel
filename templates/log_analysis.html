@@ -1,6 +1,6 @@
 {{template "base" .}}
 {{define "log_analysis_content"}}
-<div x-data="logAnalysisPage()" x-init="init()">
+<div x-data="logAnalysisPage()">
     <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-6">
         <div>
             <h2 class="text-xl font-bold text-white">{{t .Lang "nav.log_analysis"}}</h2>
@@ -13,7 +13,7 @@
             <div class="card space-y-4">
                 <div>
                     <label class="label">{{t .Lang "log_analysis.website"}}</label>
-                    <select x-model="siteID" @change="loadHistory()" class="input-field w-full">
+                    <select x-model="siteID" :disabled="running || detailAILoading" @change="changeSite()" class="input-field w-full">
                         <option value="">{{t .Lang "log_analysis.select_website"}}</option>
                         <template x-for="site in websites" :key="site.id">
                             <option :value="String(site.id)" x-text="site.domain"></option>
@@ -40,10 +40,11 @@
             <details class="card" open>
                 <summary class="cursor-pointer text-sm font-semibold text-white">{{t .Lang "log_analysis.history"}}</summary>
                 <div class="space-y-2 mt-4">
+                    <p  class="text-xs text-gray-400">{{t .Lang "proxy.history_help"}}</p>
                     <template x-for="item in history" :key="item.id">
-                        <button @click="loadJob(item.id)" class="w-full text-left p-3 rounded border border-gray-800 hover:border-blue-800" style="background-color:#0f172a">
+                        <button :disabled="running || detailAILoading" @click="loadJob(item.id)" class="w-full text-left p-3 rounded border border-gray-800 hover:border-blue-800" style="background-color:#0f172a">
                             <div class="flex justify-between gap-2 text-xs"><span class="text-gray-300" x-text="formatTime(item.start_at) + ' — ' + formatTime(item.end_at)"></span><span class="text-gray-500" x-text="statusText(item.status)"></span></div>
-                            <p class="text-xs text-gray-600 mt-1">{{t .Lang "log_analysis.local_analysis"}}</p>
+                            <p  class="text-xs text-gray-600 mt-1">{{t .Lang "log_analysis.local_analysis"}}</p>
                         </button>
                     </template>
                     <p x-show="siteID && history.length === 0" class="text-xs text-gray-500 py-4 text-center">{{t .Lang "log_analysis.no_history"}}</p>
@@ -68,6 +69,22 @@
 
                     <template x-if="report">
                         <div class="space-y-6">
+                        <template x-if="report.timing">
+                            <div class="space-y-3">
+                                <p class="text-xs text-gray-400">{{t .Lang "proxy.log_note"}}</p>
+                                <p class="text-xs text-amber-300" x-show="report.timing.Limited || report.truncated">{{t .Lang "proxy.log_partial"}}</p>
+                                <p class="text-sm">{{t .Lang "proxy.log_bytes"}} <span x-text="report.timing.Bytes"></span> · {{t .Lang "proxy.log_ip"}} <span x-text="report.timing.WithIP"></span> · {{t .Lang "proxy.log_missed"}} <span x-text="report.timing.Missed"></span></p>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                            <template x-for="k in timingTables.filter(k=>report.timing[k]?.length)" :key="k">
+                                <div class="min-w-0"><h4 class="text-sm text-white font-semibold mb-2" x-text="timingLabel(k)"></h4>
+                                    <template x-for="(item,i) in report.timing[k]" :key="i">
+                                        <div class="flex justify-between gap-2 py-1 border-b border-gray-800 text-xs"><span class="break-all" x-text="'#'+(i+1)+' · '+item.name"></span><strong x-text="item.count.toLocaleString()"></strong></div>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+                            </div>
+                        </template>
                             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                                 <div class="p-3 rounded bg-gray-950 border border-gray-800"><p class="text-xs text-gray-500">{{t .Lang "log_analysis.requests"}}</p><p class="text-xl text-white mt-1" x-text="report.access_requests"></p><p class="text-xs text-gray-600 mt-2">{{t .Lang "log_analysis.requests_help"}}</p></div>
                                 <div class="p-3 rounded bg-gray-950 border border-gray-800"><p class="text-xs text-gray-500">{{t .Lang "log_analysis.unique_ips"}}</p><p class="text-xl text-white mt-1" x-text="report.unique_ips"></p><p class="text-xs text-gray-600 mt-2">{{t .Lang "log_analysis.unique_ips_help"}}</p></div>
@@ -81,13 +98,14 @@
                                     <div class="flex h-3 w-full overflow-hidden rounded-full bg-gray-800" role="img" aria-label="{{t .Lang "log_analysis.traffic_composition"}}"><template x-for="category in report.traffic_categories" :key="category.key"><div x-show="category.count > 0" :class="categoryColor(category.key)" :style="'width:' + categoryPercent(category.count) + '%'" :title="categoryLabel(category.key) + ' ' + shareText(category.count)"></div></template></div>
                                     <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4"><template x-for="category in report.traffic_categories" :key="category.key"><button @click="openDetails('category', category.key, categoryLabel(category.key))" class="flex items-center justify-between gap-3 p-2 rounded border border-gray-800 hover:border-blue-800 text-left"><span class="flex min-w-0 items-center gap-2"><span class="w-2.5 h-2.5 rounded-full shrink-0" :class="categoryColor(category.key)"></span><span class="text-xs text-gray-300 truncate" x-text="categoryLabel(category.key)"></span><span x-show="category.certainty === 'heuristic'" class="text-xs text-yellow-500">{{t .Lang "log_analysis.heuristic"}}</span></span><span class="text-xs text-gray-500 whitespace-nowrap"><strong class="text-gray-200" x-text="category.count"></strong> · <span x-text="shareText(category.count)"></span> · <span x-text="category.unique_ips + ' IP'"></span></span></button></template></div>
                                 </div></template>
-                                <p x-show="!hasTrafficCategories()" class="text-xs text-gray-500">{{t .Lang "log_analysis.legacy_classification_help"}}</p>
+                                <p x-show="!hasTrafficCategories() && !report.timing" class="text-xs text-gray-500">{{t .Lang "log_analysis.legacy_classification_help"}}</p>
                             </div>
 
                             <div class="p-4 rounded border border-blue-900 bg-blue-950/20">
                                 <p class="text-sm text-blue-100" x-text="trafficExplanation()"></p>
                                 <div class="flex flex-wrap gap-x-5 gap-y-1 mt-3 text-xs text-gray-400">
-                                    <span>{{t .Lang "log_analysis.php_fatal"}}: <strong class="text-gray-200" x-text="report.php_fatal_count"></strong></span>
+                                    <span>{{t .Lang "website.error_log"}} (Nginx) <strong x-text="report.nginx_error_count"></strong></span>
+                                    <span x-show="report.site_id > 0">{{t .Lang "log_analysis.php_fatal"}}: <strong class="text-gray-200" x-text="report.php_fatal_count"></strong></span>
                                     <span>{{t .Lang "log_analysis.fake_bots"}}: <strong class="text-gray-200" x-text="report.fake_search_bot_count"></strong></span>
                                 </div>
                             </div>
@@ -140,7 +158,7 @@
         <div class="card max-w-md w-full text-center">
             <div class="animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full mx-auto"></div>
             <p class="text-sm text-white mt-4">{{t .Lang "log_analysis.detail_ai_running"}}</p>
-            <p class="text-xs text-gray-500 mt-2">{{t .Lang "log_analysis.ai_session_wait_help"}}</p>
+            <p  class="text-xs text-gray-500 mt-2">{{t .Lang "log_analysis.ai_session_wait_help"}}</p>
         </div>
     </div>
 </div>
@@ -151,12 +169,29 @@ function logAnalysisPage() {
         websites: [], siteID: '', range: '24h', customStart: '', customEnd: '', aiReady: false,
         running: false, job: null, report: null, history: [], pollTimer: null,
         detailOpen: false, detailLoading: false, detailKind: '', detailValue: '', detailTitle: '', detail: null, detailView: 'overview', detailAILoading: false,
+        historyRequest:0, jobRequest:0,
+        timingTables:['Upstream','Latency','Connect','Duration','Slow','Traffic','Clients','Minutes','Routes','Agents','Cache'],
+        timingLabel(k){
+            return t(({Requests:'log_analysis.requests',UniqueIPs:'log_analysis.unique_ips',WithIP:'proxy.log_ip',Status:'log_analysis.status_codes'})[k]||'proxy.log_'+k.toLowerCase());
+        },
+        changeSite(){
+            ++this.jobRequest;
+            clearTimeout(this.pollTimer);
+            this.running=false;
+            this.job=this.report=null;
+            this.loadHistory();
+        },
         async init() {
             try {
                 const sites = await api('/websites');
                 this.websites = sites.data || [];
+                try {
+                    const proxies=await api('/proxy/sites');
+                    this.websites.push(...(proxies.data||[]).map(s=>({id:s.log_site_id,proxy_id:s.id,domain:s.domain+' · '+t('proxy.title')})));
+                } catch(e){showToast(t('proxy.read_error'),'error')}
                 const requested = new URLSearchParams(window.location.search).get('site_id');
-                if (requested && this.websites.some(s => String(s.id) === requested)) this.siteID = requested;
+                const selected = this.websites.find(s => String(s.id) === requested || s.proxy_id === requested);
+                if (selected) this.siteID = String(selected.id);
                 const ai = await api('/ai/settings');
                 this.aiReady = !!(ai.data?.enabled && ai.data?.api_key_masked);
                 if (this.siteID) await this.loadHistory();
@@ -173,28 +208,46 @@ function logAnalysisPage() {
         async startAnalysis() {
             const values = this.rangeValues();
             if (!values.start || !values.end || isNaN(values.start) || isNaN(values.end)) { showToast('{{t .Lang "log_analysis.invalid_range"}}', 'error'); return; }
+            const ticket=++this.jobRequest;
             this.running = true; this.job = null; this.report = null;
             try {
                 const r = await api('/log-analysis', { method: 'POST', body: { site_id: Number(this.siteID), start_at: values.start.toISOString(), end_at: values.end.toISOString() } });
-                await this.pollJob(r.data.id);
+                if(ticket===this.jobRequest)await this.loadJob(r.data.id,true);
             } catch (e) { this.running = false; showToast(e.message || t('log_analysis.start_failed'), 'error'); }
         },
-        async pollJob(id) {
+        async loadJob(id,notify=false) {
+            const ticket=++this.jobRequest, site=this.siteID;
+            const current=()=>ticket===this.jobRequest && site===this.siteID;
             clearTimeout(this.pollTimer);
             try {
-                const r = await api('/log-analysis/' + id); this.job = r.data; this.report = r.data.local_report || null;
-                if (['pending','running'].includes(r.data.status)) { this.running = true; this.pollTimer = setTimeout(() => this.pollJob(id), 1500); return; }
-                this.running = false; await this.loadHistory();
+                const r = await api('/log-analysis/' + id);
+                if(!current())return;
+                this.job=r.data;
+                this.report=r.data.local_report||null;
+                if (['pending','running'].includes(r.data.status)) { this.running = true; this.pollTimer = setTimeout(() => {if(current())this.loadJob(id,true)}, 1500); return; }
+                this.running = false;
+                if(!notify)return;
+                await this.loadHistory();
+                if(!current())return;
                 showToast(r.data.status === 'completed' ? t('log_analysis.analysis_finished') : t('log_analysis.analysis_failed'), r.data.status === 'completed' ? 'success' : 'error');
-            } catch (e) { this.running = false; showToast(t('log_analysis.load_failed'), 'error'); }
+            } catch (e) { if(!current())return; this.running = false; showToast(t('log_analysis.load_failed'), 'error'); }
         },
-        async loadHistory() { if (!this.siteID) { this.history = []; return; } try { const r = await api('/log-analysis?site_id=' + encodeURIComponent(this.siteID)); this.history = r.data || []; } catch (_) {} },
-        async loadJob(id) { const r = await api('/log-analysis/' + id); this.job = r.data; this.report = r.data.local_report || null; this.running = ['pending','running'].includes(r.data.status); if (this.running) this.pollJob(id); },
+        async loadHistory() {
+            const ticket=++this.historyRequest;
+            this.history=[];
+            if(!this.siteID)return;
+            const id=encodeURIComponent(this.siteID);
+            const path='/log-analysis?site_id='+id;
+            try{
+                const r=await api(path);
+                if(ticket===this.historyRequest)this.history=r.data||[];
+            }catch(e){if(ticket===this.historyRequest)showToast(t('proxy.read_error'),'error')}
+        },
         statusCount(code) { const item = (this.report?.status_codes || []).find(entry => entry.name === code); return item ? item.count : 0; },
         identifiedBotRequests() { return (this.report?.bots || []).reduce((total, bot) => total + Number(bot.count || 0), 0); },
-        categoryPercent(count) { const total = Number(this.report?.access_requests || 0); return total > 0 ? Number(count || 0) * 100 / total : 0; },
+        categoryPercent(count) { const total = Number(this.report?.timing?.WithIP ?? this.report?.access_requests ?? 0); return total > 0 ? Number(count || 0) * 100 / total : 0; },
         shareText(count) { return this.categoryPercent(count).toFixed(1) + '%'; },
-        hasTrafficCategories() { return Number(this.report?.classification_version || 0) >= 1 && Array.isArray(this.report?.traffic_categories); },
+        hasTrafficCategories() { return this.report?.timing?.WithIP !== 0 && Number(this.report?.classification_version || 0) >= 1 && Array.isArray(this.report?.traffic_categories); },
         categoryLabel(key) { if (key === 'security_rejected') return t('log_analysis.category_security_rejected'); if (key === 'identified_automation') return t('log_analysis.category_identified_automation'); if (key === 'http_error') return t('log_analysis.category_http_error'); if (key === 'wordpress_endpoint') return t('log_analysis.category_wordpress_endpoint'); if (key === 'static_asset') return t('log_analysis.category_static_asset'); if (key === 'page_like') return t('log_analysis.category_page_like'); return t('log_analysis.category_other'); },
         categoryColor(key) { if (key === 'security_rejected') return 'bg-red-500'; if (key === 'identified_automation') return 'bg-purple-500'; if (key === 'http_error') return 'bg-orange-500'; if (key === 'wordpress_endpoint') return 'bg-blue-500'; if (key === 'static_asset') return 'bg-cyan-500'; if (key === 'page_like') return 'bg-green-500'; return 'bg-gray-500'; },
         trafficExplanation() { return t('log_analysis.traffic_explanation', { requests: this.report?.access_requests || 0, ips: this.report?.unique_ips || 0, blocked: this.statusCount('444'), bots: this.identifiedBotRequests() }); },

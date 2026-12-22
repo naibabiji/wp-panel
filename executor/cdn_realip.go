@@ -140,13 +140,46 @@ func ResolveCDNRealIPRuntime(site *models.Website) (*CDNRealIPRuntime, error) {
 	if site == nil || !site.CDNRealIPEnabled || len(site.CDNRealIPGroups) == 0 {
 		return &CDNRealIPRuntime{}, nil
 	}
+	return resolveCDNGroups(site.CDNRealIPGroups)
+}
+
+// Stored references use auto-increment group IDs. Deleted groups no longer
+// contribute trust, including during regeneration after a group deletion.
+// New selections must reference enabled groups, never the global CF provider.
+func resolveProxyCDN(ids []int, selecting bool) (*CDNRealIPRuntime, error) {
+	if len(ids) == 0 {
+		return &CDNRealIPRuntime{}, nil
+	}
+	seen := make(map[int]bool)
+	var groups []models.CDNRealIPGroup
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			return nil, fmt.Errorf("无效或重复的 CDN 配置组")
+		}
+		seen[id] = true
+		g, err := GetCDNRealIPGroup(id)
+		if err == sql.ErrNoRows && !selecting {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("无法读取 CDN 配置组，请刷新后重试")
+		}
+		if g.Provider == CDNProviderCloudflare || selecting && !g.Enabled {
+			return nil, fmt.Errorf("请选用已启用的非 Cloudflare 配置组")
+		}
+		groups = append(groups, g)
+	}
+	return resolveCDNGroups(groups)
+}
+
+func resolveCDNGroups(groups []models.CDNRealIPGroup) (*CDNRealIPRuntime, error) {
 	header := ""
 	compatible := false
 	enabledGroups := 0
 	seen := map[string]bool{}
 	var ranges []string
 
-	for _, group := range site.CDNRealIPGroups {
+	for _, group := range groups {
 		if !group.Enabled {
 			continue
 		}

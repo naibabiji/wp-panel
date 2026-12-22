@@ -252,7 +252,7 @@ function formatUptime(seconds) {
     return parts.join(' ') || '<1m';
 }
 
-function showToast(message, type = 'info') {
+function showToast(message, type = 'info', options = {}) {
     const colors = {
         success: 'background:#065f46;border-color:#059669;color:#a7f3d0;',
         error: 'background:#991b1b;border-color:#dc2626;color:#fecaca;',
@@ -262,16 +262,22 @@ function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);z-index:9998;padding:12px 24px;border:1px solid;transition:opacity 0.3s;max-width:min(760px,calc(100vw - 32px));max-height:45vh;overflow:auto;white-space:pre-wrap;word-break:break-word;' + (colors[type] || colors.info);
     toast.textContent = message;
-    document.body.appendChild(toast);
+    // Modal dialogs sit above document-level notifications.
+    (options.host || document.body).appendChild(toast);
+    if (options.persistent) {
+        toast.setAttribute('role', 'status');
+        toast.style.pointerEvents = 'none';
+        return toast;
+    }
     setTimeout(() => {
         toast.style.opacity = '0';
         setTimeout(() => toast.remove(), 300);
     }, 5000);
 }
 
-function confirmModal(message) {
+function confirmModal(message, { topLayer = false } = {}) {
     return new Promise((resolve) => {
-        const overlay = document.createElement('div');
+        const overlay = document.createElement(topLayer ? 'dialog' : 'div');
         overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:9999;';
         overlay.innerHTML = `
             <div style="background:#1f2937;border:1px solid #374151;padding:24px;max-width:32rem;width:100%;margin:0 16px;max-height:80vh;display:flex;flex-direction:column;">
@@ -283,10 +289,24 @@ function confirmModal(message) {
             </div>
         `;
         overlay.querySelector('#modal-message').textContent = message;
+        // A document-level overlay cannot receive clicks above an open modal dialog.
+        if (topLayer) {
+            overlay.style.cssText += 'width:100%;height:100%;max-width:none;max-height:none;padding:0;margin:0;border:0;overflow-wrap:anywhere;';
+            overlay.setAttribute('aria-labelledby', 'modal-message');
+        }
+        const finish = (answer) => {
+            if (topLayer) overlay.close();
+            overlay.remove();
+            resolve(answer);
+        };
+        overlay.querySelector('#modal-cancel').onclick = () => finish(false);
+        overlay.querySelector('#modal-confirm').onclick = () => finish(true);
+        overlay.onclick = (e) => { if (e.target === overlay) finish(false); };
         document.body.appendChild(overlay);
-        overlay.querySelector('#modal-cancel').onclick = () => { overlay.remove(); resolve(false); };
-        overlay.querySelector('#modal-confirm').onclick = () => { overlay.remove(); resolve(true); };
-        overlay.onclick = (e) => { if (e.target === overlay) { overlay.remove(); resolve(false); } };
+        if (topLayer) {
+            overlay.oncancel = (e) => { e.preventDefault(); finish(false); };
+            overlay.showModal();
+        }
     });
 }
 

@@ -18,7 +18,7 @@ func withAccessLogModeStubs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE websites (id INTEGER PRIMARY KEY, status TEXT NOT NULL, access_log_mode TEXT NOT NULL, updated_at DATETIME);
+	if _, err := db.Exec(`CREATE TABLE websites (id INTEGER PRIMARY KEY, status TEXT NOT NULL, access_log_mode TEXT NOT NULL, nginx_error_log INTEGER, updated_at DATETIME);
 		INSERT INTO websites(id,status,access_log_mode) VALUES (1,'active','error_only')`); err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func withAccessLogModeStubs(t *testing.T) {
 
 func TestSaveAccessLogModeChecksDatabaseResult(t *testing.T) {
 	withAccessLogModeStubs(t)
-	if err := saveAccessLogMode(1, "full"); err != nil {
+	if err := saveAccessLogMode(1, "full", 1); err != nil {
 		t.Fatal(err)
 	}
 	var mode string
@@ -51,7 +51,7 @@ func TestSaveAccessLogModeChecksDatabaseResult(t *testing.T) {
 	if mode != "full" {
 		t.Fatalf("mode=%q", mode)
 	}
-	if err := saveAccessLogMode(999, "off"); err == nil {
+	if err := saveAccessLogMode(999, "off", 0); err == nil {
 		t.Fatal("missing website unexpectedly reported success")
 	}
 }
@@ -68,7 +68,7 @@ func TestSetAccessLogModeDatabaseFailureDoesNotApplyNginx(t *testing.T) {
 	withAccessLogModeStubs(t)
 	site := &models.Website{ID: 1, Domain: "example.com", AccessLogMode: "error_only"}
 	nginxCalled := false
-	persistAccessLogMode = func(int, string) error { return errors.New("database failed") }
+	persistAccessLogMode = func(int, string, int) error { return errors.New("database failed") }
 	applyAccessLogNginx = func(*TemplateEngine, string, string, string) error {
 		nginxCalled = true
 		return nil
@@ -84,7 +84,7 @@ func TestSetAccessLogModeNginxFailureRestoresDatabase(t *testing.T) {
 	withAccessLogModeStubs(t)
 	site := &models.Website{ID: 1, Domain: "example.com", AccessLogMode: "error_only"}
 	var savedModes []string
-	persistAccessLogMode = func(_ int, mode string) error {
+	persistAccessLogMode = func(_ int, mode string, _ int) error {
 		savedModes = append(savedModes, mode)
 		return nil
 	}
@@ -105,7 +105,7 @@ func TestSetAccessLogModeReportsDatabaseRecoveryFailure(t *testing.T) {
 	withAccessLogModeStubs(t)
 	site := &models.Website{ID: 1, Domain: "example.com", AccessLogMode: "error_only"}
 	call := 0
-	persistAccessLogMode = func(int, string) error {
+	persistAccessLogMode = func(int, string, int) error {
 		call++
 		if call == 2 {
 			return errors.New("restore failed")
@@ -126,7 +126,7 @@ func TestSetAccessLogModeSuccessPersistsAndApplies(t *testing.T) {
 	withAccessLogModeStubs(t)
 	site := &models.Website{ID: 1, Domain: "example.com", AccessLogMode: "error_only"}
 	savedMode := ""
-	persistAccessLogMode = func(_ int, mode string) error {
+	persistAccessLogMode = func(_ int, mode string, _ int) error {
 		savedMode = mode
 		return nil
 	}

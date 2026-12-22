@@ -17,7 +17,7 @@ import (
 	"github.com/naibabiji/wp-panel/models"
 )
 
-const logAnalysisKeepPerSite = 20
+const logAnalysisKeepPerSite = models.LogHistoryLimit
 
 var logAnalysisStartMu sync.Map
 
@@ -123,7 +123,7 @@ func (h *LogAnalysisHandler) CreateDiagnosticSession(c *gin.Context) {
 
 func (h *LogAnalysisHandler) Start(c *gin.Context) {
 	var req models.LogAnalysisRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.SiteID <= 0 {
+	if err := c.ShouldBindJSON(&req); err != nil || req.SiteID == 0 {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "common.invalid_params")))
 		return
 	}
@@ -135,7 +135,7 @@ func (h *LogAnalysisHandler) Start(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "log_analysis.invalid_range")))
 		return
 	}
-	site := getWebsiteByID(req.SiteID)
+	site := getDiagnosticSite(req.SiteID)
 	if site == nil {
 		c.JSON(http.StatusNotFound, models.ErrorResponse(i18n.TE(c.Request, "website.not_found")))
 		return
@@ -224,7 +224,7 @@ func loadLogAnalysisDetailContext(c *gin.Context) (*models.LogAnalysisJob, *mode
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "log_analysis.load_failed")))
 		return nil, nil, false
 	}
-	site := getWebsiteByID(job.SiteID)
+	site := getDiagnosticSite(job.SiteID)
 	if site == nil {
 		c.JSON(http.StatusNotFound, models.ErrorResponse(i18n.TE(c.Request, "website.not_found")))
 		return nil, nil, false
@@ -234,13 +234,13 @@ func loadLogAnalysisDetailContext(c *gin.Context) (*models.LogAnalysisJob, *mode
 
 func (h *LogAnalysisHandler) List(c *gin.Context) {
 	siteID, err := strconv.Atoi(c.Query("site_id"))
-	if err != nil || siteID <= 0 || getWebsiteByID(siteID) == nil {
+	if err != nil || siteID == 0 || getDiagnosticSite(siteID) == nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "common.invalid_params")))
 		return
 	}
 	rows, err := database.GetDB().Query(`SELECT j.id,j.site_id,w.domain,j.status,j.start_at,j.end_at,j.use_ai,
 		j.local_report_json,j.ai_analysis,j.error_message,j.created_at,j.updated_at
-		FROM log_analysis_jobs j JOIN websites w ON w.id=j.site_id WHERE j.site_id=? ORDER BY j.id DESC LIMIT 10`, siteID)
+		FROM log_analysis_jobs j JOIN diagnostic_domains w ON w.id=j.site_id WHERE j.site_id=? ORDER BY j.id DESC LIMIT ?`, siteID, logAnalysisKeepPerSite)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse(i18n.TE(c.Request, "log_analysis.load_failed")))
 		return
@@ -258,6 +258,10 @@ func (h *LogAnalysisHandler) List(c *gin.Context) {
 
 func runLogAnalysis(jobID int, site *models.Website, startAt, endAt time.Time, lang string) {
 	db := database.GetDB()
+	defer func() {
+		_, _ = db.Exec(`DELETE FROM log_analysis_jobs WHERE site_id=? AND id NOT IN (
+		SELECT id FROM log_analysis_jobs WHERE site_id=? ORDER BY id DESC LIMIT ?)`, site.ID, site.ID, logAnalysisKeepPerSite)
+	}()
 	_, _ = db.Exec(`UPDATE log_analysis_jobs SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, models.LogAnalysisRunning, jobID)
 	report, err := executor.AnalyzeWebsiteLogs(site, startAt, endAt, db, lang)
 	if err != nil {
@@ -271,14 +275,13 @@ func runLogAnalysis(jobID int, site *models.Website, startAt, endAt time.Time, l
 	}
 	_, _ = db.Exec(`UPDATE log_analysis_jobs SET status=?,local_report_json=?,ai_analysis=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		models.LogAnalysisCompleted, string(reportJSON), "", "", jobID)
-	_, _ = db.Exec(`DELETE FROM log_analysis_jobs WHERE site_id=? AND id NOT IN (
-		SELECT id FROM log_analysis_jobs WHERE site_id=? ORDER BY id DESC LIMIT ?)`, site.ID, site.ID, logAnalysisKeepPerSite)
+
 }
 
 func loadLogAnalysisJob(id int) (*models.LogAnalysisJob, error) {
 	row := database.GetDB().QueryRow(`SELECT j.id,j.site_id,w.domain,j.status,j.start_at,j.end_at,j.use_ai,
 		j.local_report_json,j.ai_analysis,j.error_message,j.created_at,j.updated_at
-		FROM log_analysis_jobs j JOIN websites w ON w.id=j.site_id WHERE j.id=?`, id)
+		FROM log_analysis_jobs j JOIN diagnostic_domains w ON w.id=j.site_id WHERE j.id=?`, id)
 	return scanLogAnalysisJob(row.Scan)
 }
 
@@ -296,4 +299,20 @@ func scanLogAnalysisJob(scan func(...interface{}) error) (*models.LogAnalysisJob
 		}
 	}
 	return job, nil
+}
+
+func getDiagnosticSite(id int) *models.Website {
+	if id > 0 {
+		return getWebsiteByID(id)
+	}
+	var key string
+	if database.GetDB().QueryRow("SELECT proxy_id FROM diagnostic_sites WHERE scope=?", id).Scan(&key) != nil {
+		return nil
+	}
+	s, err := executor.GetProxySite(key)
+	if err != nil || s.LogSiteID != id {
+		return nil
+	}
+	site, _ := s.DiagnosticSite()
+	return site
 }

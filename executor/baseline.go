@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,7 +13,7 @@ func EnsureWordPressBaseline() {
 	ensurePHPBaseline()
 	ensureNginxBaseline()
 	ensureNginxCacheBypassMap()
-	ensureNginxSSLDefaultServer()
+	ensureNginxDefaultServers()
 	ensureMariaDBBaseline()
 	ensureRedisBaseline()
 }
@@ -34,7 +35,7 @@ func ensureNginxBaseline() {
 client_max_body_size 64m;
 server_names_hash_bucket_size 128;
 `
-		os.WriteFile(path, []byte(content), 0644)
+		os.WriteFile(path, []byte(content), 0600)
 		exec.Command("nginx", "-s", "reload").Run()
 		return
 	}
@@ -77,9 +78,21 @@ map $args $wp_cache_skip_args {
 	exec.Command("nginx", "-s", "reload").Run()
 }
 
-func ensureNginxSSLDefaultServer() {
-	confPath := "/etc/nginx/conf.d/wppanel-ssl-default.conf"
-	content := `# WP Panel — 默认 SSL 服务器，拒绝未知域名的 TLS 握手，防止证书跨站泄露
+const nginxProxyMap = `map $http_upgrade $wpp_proxy_connection {
+    default upgrade;
+    "" "";
+}
+`
+
+const nginxDefaultServers = `# WP Panel — 拒绝未匹配的主机，避免请求落到第一个网站
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    access_log off;
+    return 444;
+}
+
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
@@ -87,13 +100,47 @@ server {
     ssl_reject_handshake on;
 }
 `
-	os.WriteFile(confPath, []byte(content), 0644)
 
-	if out, err := exec.Command("nginx", "-t").CombinedOutput(); err != nil {
-		fmt.Printf("[WP-Panel] Nginx 配置语法错误，跳过重载: %s\n", string(out))
-		return
+func ensureNginxDefaultServers() {
+	err := installNginxDefaults("/etc/nginx", "/var/www/html", func(args ...string) error {
+		out, err := exec.Command("nginx", args...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("nginx %v: %w: %s", args, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	})
+	nginxHTTPConflict = errors.Is(err, errHTTPDefaultConflict)
+	if err != nil {
+		log.Printf("[WP-Panel] Nginx 默认主机更新失败: %v", err)
 	}
-	exec.Command("nginx", "-s", "reload").Run()
+}
+
+func publishNginxConfig(path, content string, run func(...string) error) error {
+	old, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return readErr
+	}
+	if string(old) == content {
+		return nil
+	}
+	if err := writeFileAtomic(path, []byte(content), 0644); err != nil {
+		return err
+	}
+	err := run("-t")
+	if err != nil && strings.Contains(err.Error(), "a duplicate default server for ") && strings.Contains(err.Error(), ":80 ") {
+		err = fmt.Errorf("%w: %w", errHTTPDefaultConflict, err)
+	}
+	if err == nil {
+		err = run("-s", "reload")
+	}
+	if err == nil {
+		return nil
+	}
+	// A failed test/reload leaves the previous workers running.
+	if readErr != nil {
+		return errors.Join(err, os.Remove(path))
+	}
+	return errors.Join(err, writeFileAtomic(path, old, 0644))
 }
 
 func ensureMariaDBBaseline() {

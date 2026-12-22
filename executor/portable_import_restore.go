@@ -35,6 +35,11 @@ func (s *PortableImports) restore(task PortableTask, manifest portableManifest, 
 		return ErrPortableBusy
 	}
 	defer creation.Close()
+	release, err := lockDomainNames(append([]string{task.Domain}, task.Aliases...)...)
+	if err != nil {
+		return ErrPortableBusy
+	}
+	defer release()
 
 	if err := s.phase(task.ID, "running", "resources", ""); err != nil {
 		return err
@@ -89,31 +94,30 @@ func (s *PortableImports) restore(task PortableTask, manifest portableManifest, 
 	if err := s.saveCleanupProof(task.ID, proof); err != nil {
 		return err
 	}
-	if err := os.Mkdir(res.LogDir, 0755); err != nil {
+	if err := os.Mkdir(res.LogDir, 0700); err != nil {
 		return err
 	}
 	if err := s.recordPortablePaths(task.ID, proof, res.LogDir); err != nil {
 		return err
 	}
-	ensureSiteLogFiles(res.LogDir)
-	phpLog := filepath.Join(res.LogDir, "php-error.log")
-	if _, err := executeCommand("chown", siteOwner(res.SystemUser), phpLog); err != nil {
-		return fmt.Errorf("准备站点 PHP 错误日志失败：%w", err)
-	}
-	if err := os.Chmod(phpLog, 0640); err != nil {
+	if err := protectSiteLogs(res.LogDir, res.SystemUser); err != nil {
 		return err
 	}
+	ensureSiteLogFiles(res.LogDir)
 
 	engine := NewTemplateEngine(s.cfg.Panel.BackupDir)
 	serverNames := buildServerNames(task.Domain, task.Aliases)
 	useSSL := strings.HasPrefix(task.URL, "https://")
 	var issuedUntil time.Time
 	var source, cert, key, fingerprint, sslWarning string
-	acmeRoot := filepath.Join(res.LogDir, ".portable-acme")
+	acmeRoot := s.portableChallengePath(proof.Attempt)
 	if err := os.Mkdir(acmeRoot, 0755); err != nil {
 		return err
 	}
 	defer os.RemoveAll(acmeRoot)
+	if err := s.recordPortablePaths(task.ID, proof, acmeRoot); err != nil {
+		return err
+	}
 	if useSSL {
 		if err := os.Mkdir(certDir, 0700); err != nil {
 			return err
@@ -240,7 +244,7 @@ func (s *PortableImports) restore(task PortableTask, manifest portableManifest, 
 	businessConfig, err := engine.RenderNginxConfig(&NginxSiteData{
 		Domain: task.Domain, ServerNames: serverNames, WebRoot: res.WebRoot, LogDir: res.LogDir, SystemUser: res.SystemUser,
 		SiteType: "wordpress", UseSSL: useSSL, SSLCertPath: cert, SSLKeyPath: key, PHPProxy: "unix:" + res.PHPSocketPath,
-		TemplateVer: "v1.0", AccessLogMode: "error_only",
+		TemplateVer: "v1.0", AccessLogMode: "basic", NginxErrorLog: 1,
 	})
 	if err != nil {
 		return err
@@ -262,7 +266,7 @@ func (s *PortableImports) restore(task PortableTask, manifest portableManifest, 
 		return errors.Join(fmt.Errorf("数据已恢复，保存网站登记失败：%w", err),
 			engine.ApplyNginxConfig(maintenanceConfig, res.NginxConfigPath, res.NginxEnabledPath))
 	}
-	logRecoveryFailure("创建恢复网站日志轮转", WriteSiteLogrotateConfig(task.Domain, res.LogDir, defaultSiteLogRetentionDays))
+
 	logRecoveryFailure("重载 Fail2ban", ReloadFail2ban())
 	return nil
 }

@@ -251,11 +251,16 @@ func normalizeSiteProvisioningAliases(aliases []string, domain string) ([]string
 }
 
 func findSiteProvisioningDomainConflict(ctx context.Context, domain string, aliases []string) error {
+	return checkWebsiteNames(ctx, 0, domain, aliases)
+}
+
+func checkWebsiteNames(ctx context.Context, excludeID int, domain string, aliases []string) error {
 	claimed := map[string]bool{strings.ToLower(strings.TrimSpace(domain)): true}
 	for _, alias := range aliases {
 		claimed[strings.ToLower(strings.TrimSpace(alias))] = true
 	}
-	rows, err := database.GetDB().QueryContext(ctx, "SELECT domain, COALESCE(aliases, '') FROM websites")
+	rows, err := database.GetDB().QueryContext(ctx, `SELECT domain, COALESCE(aliases, '') FROM websites WHERE id<>?
+ UNION ALL SELECT name,'' FROM proxy_names`, excludeID)
 	if err != nil {
 		return fmt.Errorf("check website domains: %w", err)
 	}

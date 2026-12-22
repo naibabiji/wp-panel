@@ -197,7 +197,7 @@ func wpFleetSiteModel(row wpFleetOverviewRow, generatedAt time.Time) (models.WPF
 		return models.WPFleetSite{}, errors.New("invalid wordpress fleet site status")
 	}
 	switch row.accessLogMode {
-	case "off", "error_only", "full":
+	case "off", "error_only", "full", "basic":
 	default:
 		return models.WPFleetSite{}, errors.New("invalid wordpress fleet access log mode")
 	}

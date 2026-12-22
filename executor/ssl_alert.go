@@ -16,7 +16,7 @@ import (
 const sslAlertKey = "alert_ssl"
 
 type sslAlertSite struct {
-	id                 int
+	id                 string
 	domain, renewError string
 }
 
@@ -50,14 +50,14 @@ func runPublishedSSLAlerts() {
 
 	rule := alertRule{key: sslAlertKey}
 	loadAlertRuntimeState([]*alertRule{&rule})
-	events := map[int]sslAlertEvent{}
+	events := map[string]sslAlertEvent{}
 	// The old rule stored a plain-text aggregate. It carried no per-site receipts.
 	var legacy string
 	if err := json.Unmarshal([]byte(rule.lastAlertMsg), &events); err != nil && rule.firing {
 		legacy = rule.lastAlertMsg
 	}
 	if events == nil {
-		events = map[int]sslAlertEvent{}
+		events = map[string]sslAlertEvent{}
 	}
 	if !isRuleEnabled(sslAlertKey) {
 		disableAlertRule(&rule)
@@ -69,8 +69,8 @@ func runPublishedSSLAlerts() {
 	}
 
 	db := database.GetDB()
-	rows, err := db.Query(`SELECT id,domain,COALESCE(ssl_last_error,'') FROM websites
-		WHERE ssl_enabled=1 AND status='active' ORDER BY id`)
+	rows, err := db.Query(`SELECT CAST(id AS TEXT) AS id,domain,COALESCE(ssl_last_error,'') FROM websites
+		WHERE ssl_enabled=1 AND status='active' UNION ALL SELECT s.id,n.name,s.ssl_error FROM proxy_sites s JOIN proxy_names n ON n.site_id=s.id AND n.role='primary' WHERE s.state='active' AND s.ssl_source<>'' ORDER BY id`)
 	if err != nil {
 		reportAlertStateError("读取证书告警站点失败: %v", err)
 		return
@@ -90,7 +90,7 @@ func runPublishedSSLAlerts() {
 		return
 	}
 
-	valid := make(map[int]bool, len(sites))
+	valid := make(map[string]bool, len(sites))
 	certs := make([]*x509.Certificate, len(sites))
 	var wg sync.WaitGroup
 	for worker := range min(8, len(sites)) {
@@ -184,7 +184,7 @@ func legacySSLStage(domain, message string) int {
 	return 0
 }
 
-func evaluatePublishedSSL(site sslAlertSite, cert *x509.Certificate, now time.Time, events map[int]sslAlertEvent) {
+func evaluatePublishedSSL(site sslAlertSite, cert *x509.Certificate, now time.Time, events map[string]sslAlertEvent) {
 	if now.Before(cert.NotBefore) {
 		return
 	}

@@ -167,7 +167,12 @@ func portableDatabaseIdentity(query func(string) (string, error), res siteProvis
 	return db, account, nil
 }
 
+func (s *PortableImports) portableChallengePath(attempt string) string {
+	return filepath.Join(s.cfg.Paths.WWWLogs, ".portable-acme-"+attempt)
+}
+
 type PortableRetryPlan struct {
+	challenge      string
 	Resources      []string `json:"resources,omitempty"`
 	MaterialsReady bool     `json:"materials_ready"`
 	Token          string   `json:"token,omitempty"`
@@ -250,7 +255,12 @@ func (s *PortableImports) portableRetryPlan(task PortableTask) (PortableRetryPla
 		plan.Resources = append(plan.Resources, label)
 		plan.owned[key] = found
 	}
-	for _, path := range portableRetryPaths(s, task.Domain, res) {
+	paths := portableRetryPaths(s, task.Domain, res)
+	if proof.Attempt != "" {
+		plan.challenge = s.portableChallengePath(proof.Attempt)
+		paths = append(paths, plan.challenge)
+	}
+	for _, path := range paths {
 		found, err := portablePathIdentity(path)
 		if err != nil {
 			return PortableRetryPlan{}, fmt.Errorf("无法核对站点资源 %s：%w", path, err)
@@ -328,6 +338,9 @@ func (s *PortableImports) cleanPortableRetry(task PortableTask, token string) er
 	}
 	res := plan.res
 	directories := []string{res.WebRoot, res.LogDir, sitePluginSecretsDir(task.Domain), filepath.Join(s.cfg.Paths.Certificates, task.Domain)}
+	if plan.challenge != "" {
+		directories = append(directories, plan.challenge)
+	}
 	if err := checkPortableCleanupMounts(plan, directories); err != nil {
 		return err
 	}

@@ -27,7 +27,7 @@ Any domain other than `wp-panel.org` and this GitHub repository is not an offici
 
 WP Panel hosts single-site WordPress installations and generic PHP sites on a clean Debian 13 VPS with Nginx, PHP 8.3 and MariaDB. You can deploy a WordPress theme or plugin, or a PHP application that serves requests from its project root or `public` directory.
 
-**Check what runs after deployment.** You can build frontend assets locally with Node.js and upload the output with your PHP application. WP Panel does not manage Docker applications or host persistent Node.js, Python, Go or Java services.
+**Check what runs after deployment.** You can build frontend assets locally with Node.js and upload the output with your PHP application. For persistent Node.js, Python, Go or Java services, deploy the application yourself and have it serve HTTP on loopback. Choose **Websites → New site → Reverse proxy** to connect a domain and HTTPS. You maintain the runtime, data and backups.
 
 ### From a local AI coding tool to a live site
 
@@ -47,6 +47,8 @@ Before choosing a stack or buying a VPS, give your tool the [official capabiliti
 | Module | What it does |
 |------|------|
 | **Site management** | Create WordPress or generic PHP sites, pause or enable them, and reinstall WordPress when needed |
+| **Reverse proxy** | Configure domains, HTTPS and path routing for local apps. Separately authorize status, start, stop and restart actions |
+| **Site logs** | Review access and error logs for regular and proxy sites, analyze traffic and upstream timings, and check queue depth on PHP site details |
 | **AI development access** | Grant SSH/SFTP access to one site, rotate its key or revoke access after deployment |
 | **Site migration** | Move sites between two WP Panel servers running the same version, select several sites at once, follow their progress, and retry failed jobs |
 | **Create a site from a backup** | Upload a whole-site export from WP PANEL Backup, or let the panel fetch it through a restore link, to create a new WordPress site with the same domain |
@@ -136,7 +138,7 @@ A normal login requires the server's unique private path, the browser prompt, an
 - five failures at the browser prompt or web login in a short period restrict that source for 24 hours
 - WordPress logins and SSH have their own protection; repeated attacks are restricted for progressively longer periods, up to seven days
 
-### Site Isolation
+### Isolation for WordPress and Generic PHP Sites
 
 - each site has a system user and PHP-FPM pool. PHP file access is restricted with `open_basedir`, which also permits shared paths such as `/tmp`
 - each site has its own MariaDB database and account. New sites, WordPress reinstalls and sites created from backup use exact database names for grants. Upgrades leave existing grants untouched, and migration targets retain their own grant rules

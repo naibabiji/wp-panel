@@ -60,7 +60,8 @@
                             </template>
                         </select>
                     </div>
-                    <div>
+                    <a x-show="Number(selectedSiteID)<0" :href="(document.body.dataset.panelPrefix || '') + '/log-analysis?site_id=' + selectedSiteID" class="btn-primary">{{t .Lang "website.analyze_logs"}}</a>
+                    <div x-show="Number(selectedSiteID)>=0">
                         <label class="label">{{t .Lang "ai_diagnostics.issue_type"}}</label>
                         <select x-model="symptom" @change="onSymptomChange()" class="input-field text-sm">
                             <template x-for="item in symptoms" :key="item.value">
@@ -68,7 +69,7 @@
                             </template>
                         </select>
                     </div>
-                    <div x-show="symptom === 'alert_diagnosis'" x-cloak>
+                    <div x-show="Number(selectedSiteID)>0 && symptom === 'alert_diagnosis'" x-cloak>
                         <label class="label">{{t .Lang "ai_diagnostics.alert_select"}}</label>
                         <select x-model="selectedAlertID" class="input-field text-sm" :disabled="alertCandidatesLoading || !selectedSiteID">
                             <option value="" x-text="alertCandidatesLoading ? t('ai_diagnostics.alert_candidates_loading') : t('ai_diagnostics.alert_select_placeholder')"></option>
@@ -76,11 +77,11 @@
                                 <option :value="String(item.id)" x-text="alertLabel(item)"></option>
                             </template>
                         </select>
-                        <p class="text-xs text-gray-500 mt-1" x-show="symptom === 'alert_diagnosis'" x-text="t('ai_diagnostics.alert_diagnosis_hint')"></p>
+                        <p class="text-xs text-gray-500 mt-1" x-show="Number(selectedSiteID)>0 && symptom === 'alert_diagnosis'" x-text="t('ai_diagnostics.alert_diagnosis_hint')"></p>
                         <p class="text-xs text-red-400 mt-1" x-show="alertCandidatesLoadError" x-text="t('ai_diagnostics.alert_candidates_load_failed')"></p>
                         <p class="text-xs text-gray-500 mt-1" x-show="!alertCandidatesLoading && !alertCandidatesLoadError && !alertCandidates.length" x-text="t('ai_diagnostics.alert_candidates_empty')"></p>
                     </div>
-                    <button @click="runDiagnosis()" :disabled="diagnosing || !selectedSiteID || (symptom === 'alert_diagnosis' && !selectedAlertID)" class="btn-primary w-full text-sm" x-text="diagnosing ? t('ai_diagnostics.diagnosing', { seconds: elapsedSeconds }) : t('ai_diagnostics.start_diagnosis_button')"></button>
+                    <button x-show="Number(selectedSiteID)>=0" @click="runDiagnosis()" :disabled="diagnosing || !selectedSiteID || (symptom === 'alert_diagnosis' && !selectedAlertID)" class="btn-primary w-full text-sm" x-text="diagnosing ? t('ai_diagnostics.diagnosing', { seconds: elapsedSeconds }) : t('ai_diagnostics.start_diagnosis_button')"></button>
                     <div x-show="diagnosing" class="p-3 rounded text-xs text-gray-300" style="background-color: #0f172a; border: 1px solid #1e293b;">
                         <p x-text="waitMessage()"></p>
                         <p class="text-gray-500 mt-1">{{t .Lang "ai_diagnostics.timeout_help"}}</p>
@@ -259,6 +260,17 @@ function aiDiagnosticsPage() {
     return {
         websites: [],
         selectedSiteID: '',
+        siteRevision: 0,
+        sessionRevision: 0,
+        listRevision: 0,
+        alertRevision: 0,
+        newSessionView() {
+            this.stopWaitTimer();
+            this.diagnosing = this.sendingFollowup = false;
+            const revision = ++this.sessionRevision;
+            const site = this.selectedSiteID;
+            return () => revision === this.sessionRevision && this.selectedSiteID === site;
+        },
         symptom: 'site_500',
         selectedAlertID: '',
         alertCandidates: [],
@@ -343,9 +355,11 @@ function aiDiagnosticsPage() {
         async init() {
             const params = new URLSearchParams(window.location.search);
             this.selectedSiteID = params.get('site_id') || '';
+            const initRevision = this.siteRevision;
             const requestedSessionID = params.get('session_id') || '';
             this.symptom = params.get('symptom') || 'site_500';
             await this.fetchWebsites();
+            if (initRevision !== this.siteRevision) return;
             if (this.selectedSiteID && !this.selectedSite()) {
                 this.selectedSiteID = '';
             }
@@ -354,12 +368,14 @@ function aiDiagnosticsPage() {
             }
             await this.fetchSessions();
             if (this.symptom === 'alert_diagnosis') await this.fetchAlertCandidates();
-            if (requestedSessionID && this.selectedSiteID) await this.loadSession(Number(requestedSessionID));
+            if (initRevision === this.siteRevision && requestedSessionID && this.selectedSiteID) await this.loadSession(Number(requestedSessionID));
         },
         async fetchWebsites() {
             try {
                 const r = await api('/websites');
                 if (r.success) this.websites = r.data || [];
+                const proxies = await api('/proxy/sites');
+                this.websites.push(...(proxies.data || []).map(s=>({id:s.log_site_id,domain:s.domain+' · '+t('proxy.title')})));
             } catch(e) {
                 this.error = e.message;
             }
@@ -368,6 +384,11 @@ function aiDiagnosticsPage() {
             return this.websites.find(site => String(site.id) === String(this.selectedSiteID));
         },
         async onSiteChange() {
+            ++this.siteRevision;
+            ++this.alertRevision;
+            this.alertCandidatesLoading = false;
+            this.newSessionView();
+            this.sessions = [];
             this.report = null;
             this.rawText = '';
             this.currentSessionID = null;
@@ -390,14 +411,16 @@ function aiDiagnosticsPage() {
             if (this.symptom === 'alert_diagnosis') await this.fetchAlertCandidates();
         },
         async fetchAlertCandidates() {
-            if (!this.selectedSiteID) return;
+            const request = ++this.alertRevision;
+            if (!(Number(this.selectedSiteID)>0)) return;
             this.alertCandidatesLoading = true;
             this.alertCandidatesLoadError = false;
             try {
                 const r = await api('/websites/' + this.selectedSiteID + '/ai/alert-candidates', { silent: true });
+                if (request !== this.alertRevision) return;
                 if (r.success) this.alertCandidates = r.data || [];
                 else throw new Error(t('ai_diagnostics.alert_candidates_load_failed'));
-            } catch (e) { this.alertCandidatesLoadError = true; this.error = e.message; }
+            } catch (e) { if (request !== this.alertRevision) return; this.alertCandidatesLoadError = true; this.error = e.message; }
             this.alertCandidatesLoading = false;
         },
         alertLabel(item) {
@@ -444,17 +467,19 @@ function aiDiagnosticsPage() {
             try { return new Date(value).toLocaleString('zh-CN'); } catch(e) { return value; }
         },
         async fetchSessions() {
+            const request = ++this.listRevision;
             if (!this.selectedSiteID) {
                 this.sessions = [];
                 return;
             }
             try {
                 const r = await api('/websites/' + this.selectedSiteID + '/ai/sessions', { silent: true });
-                if (r.success) this.sessions = r.data || [];
+                if (request === this.listRevision && r.success) this.sessions = r.data || [];
             } catch(e) {}
         },
         async runDiagnosis() {
-            if (!this.selectedSiteID) return;
+            if (!(Number(this.selectedSiteID) > 0)) return;
+            const current = this.newSessionView();
             this.diagnosing = true;
             this.startWaitTimer();
             this.error = '';
@@ -472,6 +497,7 @@ function aiDiagnosticsPage() {
                     body: { symptom: this.symptom, ...(this.symptom === 'alert_diagnosis' ? { alert_id: Number(this.selectedAlertID) } : {}) },
                     timeout: 210000
                 });
+                if (!current()) return;
                 const d = r.data || {};
                 if (d.status === 'failed') {
                     this.error = d.error_message || t('ai_diagnostics.diagnosis_failed');
@@ -484,11 +510,14 @@ function aiDiagnosticsPage() {
                     this.report = d.report || null;
                     this.rawText = d.raw_text || '';
                     this.diagnosisCollapsed = false;
-                    await this.loadSession(this.currentSessionID);
+                    await this.loadSession(this.currentSessionID, current);
+                    if (!current()) return;
                     showToast(t('ai_diagnostics.diagnosis_completed'), 'success');
                 }
                 await this.fetchSessions();
+                if (!current()) return;
             } catch(e) {
+                if (!current()) return;
                 this.error = e.message;
                 showToast(e.message, 'error');
             }
@@ -512,10 +541,11 @@ function aiDiagnosticsPage() {
             if (this.elapsedSeconds < 70) return t('ai_diagnostics.waiting_analysis');
             return t('ai_diagnostics.waiting_long');
         },
-        async loadSession(sessionID) {
+        async loadSession(sessionID, current = this.newSessionView()) {
             if (!this.selectedSiteID || !sessionID) return;
             try {
                 const r = await api('/websites/' + this.selectedSiteID + '/ai/sessions/' + sessionID);
+                if (!current()) return;
                 if (r.success) {
                     this.currentSessionID = sessionID;
                     this.sessionDetail = r.data;
@@ -525,20 +555,25 @@ function aiDiagnosticsPage() {
                     this.error = r.data.error_message || '';
                     this.diagnosisCollapsed = false;
                     await this.fetchMessages();
+                    if (!current()) return;
                     if (this.error) showToast(this.error, 'error');
                 }
             } catch(e) {
+                if (!current()) return;
                 this.error = e.message;
                 showToast(e.message, 'error');
             }
         },
         async fetchMessages() {
+            const revision = this.sessionRevision, session = this.currentSessionID;
+            const current = () => this.sessionRevision === revision && this.currentSessionID === session;
             if (!this.selectedSiteID || !this.currentSessionID) {
                 this.messages = [];
                 return;
             }
             try {
                 const r = await api('/websites/' + this.selectedSiteID + '/ai/sessions/' + this.currentSessionID + '/messages', { silent: true });
+                if (!current()) return;
                 if (r.success) {
                     this.messages = r.data || [];
                     if (this.messages.length > 0) this.diagnosisCollapsed = true;
@@ -580,6 +615,8 @@ function aiDiagnosticsPage() {
         },
         async sendFollowup() {
             if (!this.selectedSiteID || !this.currentSessionID || !this.followupText.trim()) return;
+            if (this.sendingFollowup) return;
+            const current = this.newSessionView();
             this.sendingFollowup = true;
             this.error = '';
             const content = this.followupText.trim();
@@ -590,11 +627,13 @@ function aiDiagnosticsPage() {
                     body: { content },
                     timeout: 210000
                 });
+                if (!current()) return;
                 const d = r.data || {};
                 if (d.status === 'failed') {
                     this.error = d.error_message || t('ai_diagnostics.followup_failed');
                     showToast(this.error, 'error');
                     await this.fetchMessages();
+                    if (!current()) return;
                 } else if (d.status === 'running') {
                     this.error = d.message || t('ai_diagnostics.followup_running');
                     showToast(this.error, 'info');
@@ -602,11 +641,13 @@ function aiDiagnosticsPage() {
                 } else {
                     this.messages = d.messages || [];
                     if (this.messages.length > 0) this.diagnosisCollapsed = true;
-                    await this.loadSession(this.currentSessionID);
+                    await this.loadSession(this.currentSessionID, current);
+                    if (!current()) return;
                     this.scrollMessagesToBottom();
                     showToast(t('ai_diagnostics.reply_ready'), 'success');
                 }
             } catch(e) {
+                if (!current()) return;
                 this.error = e.message;
                 this.followupText = content;
                 showToast(e.message, 'error');

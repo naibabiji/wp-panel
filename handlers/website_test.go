@@ -166,7 +166,7 @@ func TestIsAllowedSiteLogFilenameRejectsWrongTypeAndTraversal(t *testing.T) {
 }
 
 func TestResolveSiteLogFileRequiresAbsoluteLogDir(t *testing.T) {
-	if _, err := resolveSiteLogFile("relative/logs", "access", "access.log"); err == nil {
+	if _, err := (siteLogTarget{dir: "relative/logs", kind: "access"}).resolve("access.log"); err == nil {
 		t.Fatal("expected relative log dir to be rejected")
 	}
 }
@@ -205,7 +205,7 @@ func TestListSiteLogFilesIncludesCurrentLegacyAndDateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := listSiteLogFiles(dir, "access")
+	files, err := (siteLogTarget{dir: dir, kind: "access"}).list()
 	if err != nil {
 		t.Fatal(err)
 	}

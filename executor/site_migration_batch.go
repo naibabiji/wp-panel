@@ -155,7 +155,7 @@ func (p *SiteMigrationBatchPlanner) CreateTargetBatchWithID(ctx context.Context,
 		for _, domain := range append([]string{items[i].plan.Domain}, items[i].plan.Aliases...) {
 			domain = strings.ToLower(strings.TrimSpace(domain))
 			var conflict int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM websites WHERE lower(domain)=? OR (char(10)||lower(aliases)||char(10)) LIKE ('%'||char(10)||?||char(10)||'%')`, domain, domain).Scan(&conflict); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM proxy_names WHERE name=?) + COUNT(*) FROM websites WHERE lower(domain)=? OR (char(10)||lower(aliases)||char(10)) LIKE ('%'||char(10)||?||char(10)||'%')`, domain, domain, domain).Scan(&conflict); err != nil {
 				return nil, err
 			}
 			if conflict != 0 {

@@ -390,7 +390,7 @@ func (p productionAIDevelopmentSystem) Configure(ctx context.Context, site AIDev
 			return err
 		}
 	}
-	if err := os.Chmod(home, 0755); err != nil {
+	if err := privateSiteDirectory(home, passwd.GID); err != nil {
 		return err
 	}
 	if err := os.Chmod(filepath.Join(home, ".ssh"), 0755); err != nil {
@@ -433,17 +433,9 @@ func (p productionAIDevelopmentSystem) Configure(ctx context.Context, site AIDev
 				return err
 			}
 		}
-		return exec.CommandContext(ctx, "usermod", "-d", home, site.SystemUser).Run()
-	}); err != nil {
-		return wrapAIDevelopmentUsermodBusy(err)
-	}
-	if err := retryAIDevelopmentUsermod(ctx, aiDevelopmentUsermodRetryDelay, aiDevelopmentUsermodAttempts, func() error {
-		if force {
-			if err := p.killSitePHPProcesses(ctx, site.SystemUser); err != nil {
-				return err
-			}
-		}
-		return exec.CommandContext(ctx, "usermod", "-s", "/bin/bash", site.SystemUser).Run()
+		// Apply both fields in the same idle window. A second pass could
+		// interrupt freshly respawned workers even after the home change succeeded.
+		return exec.CommandContext(ctx, "usermod", "-d", home, "-s", "/bin/bash", site.SystemUser).Run()
 	}); err != nil {
 		return wrapAIDevelopmentUsermodBusy(err)
 	}
@@ -500,6 +492,9 @@ func wrapAIDevelopmentUsermodBusy(err error) error {
 
 func (productionAIDevelopmentSystem) UpdateHandoff(_ context.Context, site AIDevelopmentSite, fingerprint string) error {
 	generatedAt := time.Now().UTC()
+	if err := refreshSiteRuntimeSnapshot(site); err != nil {
+		return err
+	}
 	handoff := buildAIDevelopmentHandoff(site, fingerprint, generatedAt)
 	home := aiDevelopmentHome(site.SystemUser)
 	if err := writeAIDevelopmentFile(filepath.Join(home, "WP-PANEL-AI-HANDOFF.md"), []byte(handoff), 0444); err != nil {
@@ -718,14 +713,16 @@ WebRoot: %s
 System user: %s
 Site PHP-FPM pool config: %s (read-only, managed by WP Panel)
 Site Nginx config: %s (read-only, managed by WP Panel)
+Read ~/WP-PANEL-RUNTIME.conf for the site Nginx configuration, both custom rule files, selected global settings and PHP-FPM limits. The managed source paths above are private. The snapshot refreshes about every minute while access is active. Its modification time tracks content changes. Propose edits for administrator review in the panel. Never edit server configuration.
 Site log directory: %s
+Treat logs as read-only evidence. The active php-error.log is writable because PHP and SSH share this account. Never edit or clear logs.
 SSH key fingerprint: %s
 
 %s You do not have sudo access and must not attempt to modify WP Panel, system services, or other sites.
 
 This server-side handoff and ~/WP-PANEL-CAPABILITIES.md are authoritative. The downloaded package is only a connection bootstrap and may predate a panel upgrade. If local package instructions conflict with these server documents, follow the server documents. Re-read them before any panel-related recommendation or workflow.
 
-For website PHP limits such as memory_limit, upload_max_filesize, post_max_size, max_execution_time, disable_functions, and open_basedir, use the php_admin_value entries in the site PHP-FPM pool config above. CLI PHP and the global php.ini may use different values and do not represent this website's PHP-FPM requests.
+For website PHP limits such as memory_limit, upload_max_filesize, post_max_size, max_execution_time, disable_functions, and open_basedir, use the php_admin_value entries in the site snapshot above. CLI PHP and the global php.ini may use different values and do not represent this website's PHP-FPM requests.
 
 ## This is a WP Panel managed server
 

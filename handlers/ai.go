@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -335,12 +336,12 @@ func (h *AIHandler) Diagnose(c *gin.Context) {
 }
 
 func (h *AIHandler) ListSessions(c *gin.Context) {
-	id, err := parseSiteID(c)
+	id, err := parseDiagnosticSiteID(c)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "website.invalid_site_id")))
 		return
 	}
-	if getWebsiteByID(id) == nil {
+	if getDiagnosticSite(id) == nil {
 		c.JSON(http.StatusNotFound, models.ErrorResponse(i18n.TE(c.Request, "website.not_found")))
 		return
 	}
@@ -370,7 +371,7 @@ func (h *AIHandler) ListSessions(c *gin.Context) {
 }
 
 func (h *AIHandler) GetSession(c *gin.Context) {
-	siteID, err := parseSiteID(c)
+	siteID, err := parseDiagnosticSiteID(c)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "website.invalid_site_id")))
 		return
@@ -431,7 +432,7 @@ func (h *AIHandler) SendMessage(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "ai_diagnostics.followup_too_long")))
 		return
 	}
-	site := getWebsiteByID(siteID)
+	site := getDiagnosticSite(siteID)
 	if site == nil {
 		c.JSON(http.StatusNotFound, models.ErrorResponse(i18n.TE(c.Request, "website.not_found")))
 		return
@@ -532,7 +533,7 @@ func parseSessionID(c *gin.Context) (int, error) {
 }
 
 func parseAIMessageScope(c *gin.Context) (siteID, sessionID int, ok bool) {
-	siteID, err := parseSiteID(c)
+	siteID, err := parseDiagnosticSiteID(c)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "website.invalid_site_id")))
 		return 0, 0, false
@@ -859,4 +860,12 @@ func aiUserErrorWithContext(lang string, err error, promptChars int, logContext 
 		return ""
 	}
 	return err.Error()
+}
+
+func parseDiagnosticSiteID(c *gin.Context) (int, error) {
+	id, e := strconv.Atoi(c.Param("id"))
+	if e != nil || id == 0 {
+		return 0, errors.New("invalid site")
+	}
+	return id, nil
 }

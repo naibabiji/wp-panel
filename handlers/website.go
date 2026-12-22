@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +30,7 @@ import (
 // canonical column list shared by all website queries.
 const websiteCols = `id, name, domain, aliases, status, system_user, web_root, document_root_subdir, log_dir,
 	db_name, db_user, php_pool_path, nginx_conf_path, site_type, ssl_enabled,
-	ssl_cert_path, ssl_key_path, ssl_expires_at, ssl_last_error, ssl_cert_source, ssl_temporary_fingerprint, ssl_export_enabled, template_version, access_log_mode,
+	ssl_cert_path, ssl_key_path, ssl_expires_at, ssl_last_error, ssl_cert_source, ssl_temporary_fingerprint, ssl_export_enabled, template_version, access_log_mode, nginx_error_log,
 	fastcgi_cache_enabled, fastcgi_cache_ttl, fastcgi_cache_key,
 	monitoring_enabled, monitoring_interval, disable_wp_updates, disable_file_editing,
 		xmlrpc_enabled, disable_application_passwords, wp_debug_enabled, wp_post_revisions, wp_memory_limit,
@@ -83,14 +82,6 @@ func applyWPOptimizationConfig(site *models.Website, cfg wpOptimizationConfig) (
 	return debugDisplay, rollback, err
 }
 
-type siteLogFileInfo struct {
-	Name       string    `json:"name"`
-	Size       int64     `json:"size"`
-	ModifiedAt time.Time `json:"modified_at"`
-	Current    bool      `json:"current"`
-	Compressed bool      `json:"compressed"`
-}
-
 // scanWebsite scans the canonical columns into a Website model.
 // scanner is either row.Scan (for QueryRow) or rows.Scan (for Rows).
 func scanWebsite(scanner func(dest ...interface{}) error) (*models.Website, error) {
@@ -111,7 +102,7 @@ func scanWebsite(scanner func(dest ...interface{}) error) (*models.Website, erro
 		&w.ID, &w.Name, &w.Domain, &aliases, &status, &w.SystemUser,
 		&w.WebRoot, &w.DocumentRootSubdir, &w.LogDir, &w.DBName, &w.DBUser, &w.PHPPoolPath,
 		&w.NginxConfPath, &w.SiteType, &sslEnabled, &w.SSLCertPath, &w.SSLKeyPath,
-		&w.SSLExpiresAt, &w.SSLLastError, &w.SSLCertSource, &w.SSLTemporaryFingerprint, &sslExportEnabled, &w.TemplateVersion, &w.AccessLogMode,
+		&w.SSLExpiresAt, &w.SSLLastError, &w.SSLCertSource, &w.SSLTemporaryFingerprint, &sslExportEnabled, &w.TemplateVersion, &w.AccessLogMode, &w.NginxErrorLog,
 		&fCacheEnabled, &w.FCacheTTL, &w.FCacheKey,
 		&monitoringEnabled, &monitoringInterval, &disableWPUpdates, &disableFileEditing,
 		&xmlrpcEnabled, &disableApplicationPasswords, &wpDebugEnabled, &wpPostRevisions, &wpMemoryLimit,
@@ -447,7 +438,8 @@ func isAliasConflicting(alias string, excludeID int) (bool, string) {
 		return false, ""
 	}
 	rows, err := database.GetDB().Query(
-		"SELECT domain, aliases FROM websites WHERE id != ?", excludeID)
+		`SELECT domain, coalesce(aliases,'') FROM websites WHERE id != ?
+ UNION ALL SELECT name,'' FROM proxy_names`, excludeID)
 	if err != nil {
 		return false, ""
 	}
@@ -1699,343 +1691,6 @@ func (h *WebsiteHandler) UpdateWPAdministrator(c *gin.Context) {
 	}))
 }
 
-func (h *WebsiteHandler) ViewLogs(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("无效的网站ID"))
-		return
-	}
-
-	site := getWebsiteByID(id)
-	if site == nil {
-		c.JSON(http.StatusNotFound, models.ErrorResponse("网站不存在"))
-		return
-	}
-
-	logType := c.Query("type")
-	if logType != "error" && logType != "access" && logType != "security" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志类型无效，仅支持 error、access 或 security"))
-		return
-	}
-	if logType == "security" && site.SiteType != "wordpress" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("仅 WordPress 站点支持安全日志"))
-		return
-	}
-
-	linesStr := c.DefaultQuery("lines", "200")
-	lines, _ := strconv.Atoi(linesStr)
-	if lines <= 0 || lines > 5000 {
-		lines = 200
-	}
-
-	baseName, ok := siteLogBaseName(logType)
-	if !ok {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志类型无效，仅支持 error、access 或 security"))
-		return
-	}
-	cleanPath, err := resolveSiteLogFile(site.LogDir, logType, baseName)
-	if err != nil {
-		c.JSON(http.StatusForbidden, models.ErrorResponse("禁止访问该路径"))
-		return
-	}
-	if info, err := os.Lstat(cleanPath); err == nil && !info.Mode().IsRegular() {
-		c.JSON(http.StatusForbidden, models.ErrorResponse("禁止访问该日志文件"))
-		return
-	}
-
-	content := tailFile(cleanPath, lines)
-	if content == "" {
-		if logType == "access" {
-			content = "（暂无异常访问日志；默认仅记录 4xx/5xx 请求，正常访问不会写入 access.log）"
-		} else if logType == "security" {
-			content = "（暂无 WordPress 安全日志，暂未发现异常路径访问）"
-		} else {
-			content = "（暂无错误日志，网站运行正常）"
-		}
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"log_type": logType, "content": content}))
-}
-
-func (h *WebsiteHandler) ListLogFiles(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("无效的网站ID"))
-		return
-	}
-
-	site := getWebsiteByID(id)
-	if site == nil {
-		c.JSON(http.StatusNotFound, models.ErrorResponse("网站不存在"))
-		return
-	}
-
-	logType := c.Query("type")
-	if logType != "error" && logType != "access" && logType != "security" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志类型无效，仅支持 error、access 或 security"))
-		return
-	}
-	if logType == "security" && site.SiteType != "wordpress" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("仅 WordPress 站点支持安全日志"))
-		return
-	}
-
-	files, err := listSiteLogFiles(site.LogDir, logType)
-	if err != nil {
-		c.JSON(http.StatusForbidden, models.ErrorResponse("读取日志文件列表失败"))
-		return
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"log_type": logType, "files": files}))
-}
-
-func (h *WebsiteHandler) DownloadLogFile(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("无效的网站ID"))
-		return
-	}
-
-	site := getWebsiteByID(id)
-	if site == nil {
-		c.JSON(http.StatusNotFound, models.ErrorResponse("网站不存在"))
-		return
-	}
-
-	logType := c.Query("type")
-	if logType != "error" && logType != "access" && logType != "security" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志类型无效，仅支持 error、access 或 security"))
-		return
-	}
-	if logType == "security" && site.SiteType != "wordpress" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("仅 WordPress 站点支持安全日志"))
-		return
-	}
-
-	filename := strings.TrimSpace(c.Query("file"))
-	cleanPath, err := resolveSiteLogFile(site.LogDir, logType, filename)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志文件名无效"))
-		return
-	}
-
-	info, err := os.Lstat(cleanPath)
-	if err != nil {
-		c.JSON(http.StatusNotFound, models.ErrorResponse("日志文件不存在"))
-		return
-	}
-	if !info.Mode().IsRegular() {
-		c.JSON(http.StatusForbidden, models.ErrorResponse("禁止下载该日志文件"))
-		return
-	}
-
-	c.Header("Cache-Control", "no-store")
-	c.FileAttachment(cleanPath, filename)
-}
-
-func (h *WebsiteHandler) ClearLogs(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("无效的网站ID"))
-		return
-	}
-
-	site := getWebsiteByID(id)
-	if site == nil {
-		c.JSON(http.StatusNotFound, models.ErrorResponse("网站不存在"))
-		return
-	}
-
-	logType := c.Query("type")
-	if logType != "error" && logType != "access" && logType != "security" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志类型无效，仅支持 error、access 或 security"))
-		return
-	}
-	if logType == "security" && site.SiteType != "wordpress" {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("仅 WordPress 站点支持安全日志"))
-		return
-	}
-
-	baseName, ok := siteLogBaseName(logType)
-	if !ok {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("日志类型无效，仅支持 error、access 或 security"))
-		return
-	}
-	cleanPath, err := resolveSiteLogFile(site.LogDir, logType, baseName)
-	if err != nil {
-		c.JSON(http.StatusForbidden, models.ErrorResponse("禁止访问该路径"))
-		return
-	}
-	if info, err := os.Lstat(cleanPath); err == nil && !info.Mode().IsRegular() {
-		c.JSON(http.StatusForbidden, models.ErrorResponse("禁止清空该日志文件"))
-		return
-	}
-
-	if err := os.WriteFile(cleanPath, []byte{}, 0644); err != nil {
-		log.Printf("清空日志失败 path=%s: %v", cleanPath, err)
-		c.JSON(http.StatusInternalServerError, models.ErrorResponse("清空日志失败"))
-		return
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"message": "日志已清空"}))
-}
-
-func tailFile(path string, n int) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-
-	const bufSize = 4096
-	info, _ := f.Stat()
-	pos := info.Size()
-	var chunks [][]byte
-	total := 0
-	for pos > 0 && total < n*bufSize {
-		readSize := int64(bufSize)
-		if pos < readSize {
-			readSize = pos
-		}
-		pos -= readSize
-		b := make([]byte, readSize)
-		f.ReadAt(b, pos)
-		chunks = append(chunks, b)
-		total += len(b)
-	}
-	var data []byte
-	for i := len(chunks) - 1; i >= 0; i-- {
-		data = append(data, chunks[i]...)
-	}
-	lines := strings.Split(string(data), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
-}
-
-func siteLogBaseName(logType string) (string, bool) {
-	switch logType {
-	case "access":
-		return "access.log", true
-	case "error":
-		return "error.log", true
-	case "security":
-		return "wp-security.log", true
-	default:
-		return "", false
-	}
-}
-
-func isAllowedSiteLogFilename(logType, name string) bool {
-	baseName, ok := siteLogBaseName(logType)
-	if !ok || name == "" || name != filepath.Base(name) {
-		return false
-	}
-	if strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
-		return false
-	}
-	if name == baseName {
-		return true
-	}
-
-	if strings.HasPrefix(name, baseName+".") {
-		suffix := strings.TrimPrefix(name, baseName+".")
-		suffix = strings.TrimSuffix(suffix, ".gz")
-		return suffix != "" && allDigits(suffix)
-	}
-
-	if strings.HasPrefix(name, baseName+"-") {
-		suffix := strings.TrimPrefix(name, baseName+"-")
-		suffix = strings.TrimSuffix(suffix, ".gz")
-		_, err := time.Parse("2006-01-02", suffix)
-		return err == nil
-	}
-
-	return false
-}
-
-func allDigits(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func resolveSiteLogFile(logDir, logType, filename string) (string, error) {
-	if !isAllowedSiteLogFilename(logType, filename) {
-		return "", fmt.Errorf("invalid log filename")
-	}
-	cleanLogDir := filepath.Clean(logDir)
-	if cleanLogDir == "." || !filepath.IsAbs(cleanLogDir) {
-		return "", fmt.Errorf("invalid log dir")
-	}
-	cleanPath := filepath.Clean(filepath.Join(cleanLogDir, filename))
-	if filepath.Dir(cleanPath) != cleanLogDir {
-		return "", fmt.Errorf("log path outside site log dir")
-	}
-	return cleanPath, nil
-}
-
-func listSiteLogFiles(logDir, logType string) ([]siteLogFileInfo, error) {
-	baseName, ok := siteLogBaseName(logType)
-	if !ok {
-		return nil, fmt.Errorf("invalid log type")
-	}
-	cleanLogDir := filepath.Clean(logDir)
-	if cleanLogDir == "." || !filepath.IsAbs(cleanLogDir) {
-		return nil, fmt.Errorf("invalid log dir")
-	}
-
-	entries, err := os.ReadDir(cleanLogDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []siteLogFileInfo{}, nil
-		}
-		return nil, err
-	}
-
-	files := make([]siteLogFileInfo, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if !isAllowedSiteLogFilename(logType, name) {
-			continue
-		}
-		cleanPath, err := resolveSiteLogFile(cleanLogDir, logType, name)
-		if err != nil {
-			continue
-		}
-		info, err := os.Lstat(cleanPath)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		files = append(files, siteLogFileInfo{
-			Name:       name,
-			Size:       info.Size(),
-			ModifiedAt: info.ModTime(),
-			Current:    name == baseName,
-			Compressed: strings.HasSuffix(name, ".gz"),
-		})
-	}
-
-	sort.Slice(files, func(i, j int) bool {
-		if files[i].Current != files[j].Current {
-			return files[i].Current
-		}
-		if !files[i].ModifiedAt.Equal(files[j].ModifiedAt) {
-			return files[i].ModifiedAt.After(files[j].ModifiedAt)
-		}
-		return files[i].Name < files[j].Name
-	})
-
-	return files, nil
-}
-
 func (h *WebsiteHandler) GetNginxCustom(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -2111,19 +1766,16 @@ func (h *WebsiteHandler) SetAccessLogMode(c *gin.Context) {
 	}
 
 	var req struct {
-		Mode string `json:"mode"`
+		Mode     string `json:"mode"`
+		ErrorLog *bool  `json:"error_log"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误"))
-		return
-	}
-	if req.Mode != "off" && req.Mode != "error_only" && req.Mode != "full" {
+	if c.ShouldBindJSON(&req) != nil || !executor.ValidAccessLogMode(req.Mode) {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse("无效的日志模式"))
 		return
 	}
 
 	task := executor.GlobalQueue.Enqueue(executor.TaskSetAccessLogMode, &executor.SetAccessLogModePayload{
-		Site: site, Mode: req.Mode,
+		Site: site, Mode: req.Mode, ErrorLog: req.ErrorLog,
 	})
 	result := <-task.ResultCh
 	if result.Success {
@@ -3410,18 +3062,13 @@ func (h *WebsiteHandler) SetLogRetention(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误"))
 		return
 	}
-	if req.RetentionDays < 0 {
-		req.RetentionDays = 0
-	}
-
-	if err := executor.WriteSiteLogrotateConfig(site.Domain, site.LogDir, req.RetentionDays); err != nil {
-		c.JSON(http.StatusInternalServerError, models.ErrorResponse("日志轮转配置应用失败"))
+	if req.RetentionDays < 1 || req.RetentionDays > 365 {
+		c.JSON(400, models.ErrorResponse("日志保留天数应为 1–365"))
 		return
 	}
 
 	db := database.GetDB()
 	if _, err := db.Exec("UPDATE websites SET log_retention_days = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", req.RetentionDays, id); err != nil {
-		_ = executor.WriteSiteLogrotateConfig(site.Domain, site.LogDir, site.LogRetentionDays)
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("保存失败"))
 		return
 	}
@@ -3468,4 +3115,26 @@ func (h *WebsiteHandler) UpdateExpiry(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{"message": "已保存"}))
+}
+
+func (h *WebsiteHandler) FPMQueue(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse(i18n.TE(c.Request, "common.invalid_params")))
+		return
+	}
+	site := getWebsiteByID(id)
+	if site == nil {
+		c.JSON(http.StatusNotFound, models.ErrorResponse(i18n.TE(c.Request, "ai_development.site_not_found")))
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	q := executor.SiteFPMQueue(c.Request.Context(), site.PHPPoolPath, site.Domain, site.SystemUser)
+	var cpu *float64
+	_ = database.GetDB().QueryRowContext(c.Request.Context(), "SELECT cpu_percent FROM monitoring_metrics WHERE recorded_at >= datetime('now','-2 minutes') ORDER BY id DESC LIMIT 1").Scan(&cpu)
+	c.JSON(http.StatusOK, models.SuccessResponse(struct {
+		executor.FPMQueue
+		ServerCPU  *float64 `json:"server_cpu"`
+		MaxWorkers int      `json:"max_workers"`
+	}{q, cpu, site.PHPFPMMaxChildren}))
 }

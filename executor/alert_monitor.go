@@ -45,9 +45,10 @@ func shouldSendAlertEmail(key string, emailAlertCount int, hasSMTP bool) bool {
 }
 
 type alertManager struct {
-	mu     sync.Mutex
-	rules  []*alertRule
-	stopCh chan struct{}
+	fpmQueues map[int]fpmQueueStreak
+	mu        sync.Mutex
+	rules     []*alertRule
+	stopCh    chan struct{}
 }
 
 type alertCheckResult struct {
@@ -111,6 +112,7 @@ func (m *alertManager) loop() {
 }
 
 func (m *alertManager) runChecks() {
+	m.sampleFPMQueues()
 	go runWPAnomalyChecks()
 	go runWPCodeIntegrityChecks()
 	// 站点访问和 SSL/CDN 探测可能等待网络。先在后台启动，让资源与服务规则
@@ -499,8 +501,8 @@ func logAlert(alertType, level, message string) {
 	logAlertWithAttribution(alertType, level, message, "", false)
 }
 
-func logAlertEvent(alertType, level, message, attribution string) {
-	logAlertWithAttribution(alertType, level, message, attribution, true)
+func logAlertEvent(alertType, level, message, attribution string) bool {
+	return logAlertWithAttribution(alertType, level, message, attribution, true) != 0
 }
 
 // logAlertWithAttribution 写入告警历史。message 始终是原始告警内容；
@@ -785,7 +787,9 @@ func checkBackup() (bool, string) {
 
 func checkWebsiteExpiry() (bool, string) {
 	db := database.GetDB()
-	rows, err := db.Query(`SELECT domain, expires_at FROM websites WHERE expires_at IS NOT NULL AND expires_at > datetime('now')`)
+	rows, err := db.Query(`SELECT domain, expires_at FROM websites WHERE expires_at IS NOT NULL AND expires_at > datetime('now')
+ UNION ALL SELECT n.name,s.expires_at FROM proxy_sites s JOIN proxy_names n ON n.site_id=s.id AND n.role='primary'
+ WHERE s.state<>'deleting' AND s.expires_at>datetime('now')`)
 	if err != nil {
 		return false, ""
 	}

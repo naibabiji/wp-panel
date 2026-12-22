@@ -32,9 +32,9 @@ func TestSSLAlertReplacementDoesNotResolveAnotherSite(t *testing.T) {
 	mustExec(t, db, `CREATE TABLE security_settings (skey TEXT PRIMARY KEY, svalue TEXT)`)
 	mustExec(t, db, `CREATE TABLE alert_log (id INTEGER PRIMARY KEY, alert_type TEXT, level TEXT, message TEXT, resolved INTEGER, attribution TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
 	now := time.Now()
-	events := map[int]sslAlertEvent{}
-	one := sslAlertSite{id: 1, domain: "one.example"}
-	two := sslAlertSite{id: 2, domain: "two.example"}
+	events := map[string]sslAlertEvent{}
+	one := sslAlertSite{id: "1", domain: "one.example"}
+	two := sslAlertSite{id: "2", domain: "two.example"}
 	old := &x509.Certificate{Raw: []byte("old"), NotAfter: now.Add(-time.Minute)}
 	evaluatePublishedSSL(one, old, now, events)
 	evaluatePublishedSSL(two, old, now, events)
@@ -56,9 +56,9 @@ func TestSSLAlertReplacementDoesNotResolveAnotherSite(t *testing.T) {
 
 func TestSSLAlertAdoptsLegacyExpiredStageWithoutBackfill(t *testing.T) {
 	now := time.Now()
-	site := sslAlertSite{id: 1, domain: "one.example"}
+	site := sslAlertSite{id: "1", domain: "one.example"}
 	legacy := "other.example 证书 3 天后到期；one.example 证书已过期 4 天"
-	events := map[int]sslAlertEvent{site.id: {Stage: legacySSLStage(site.domain, legacy)}}
+	events := map[string]sslAlertEvent{site.id: {Stage: legacySSLStage(site.domain, legacy)}}
 	cert := &x509.Certificate{Raw: []byte("served"), NotAfter: now.Add(-time.Second)}
 	evaluatePublishedSSL(site, cert, now, events)
 	observed := events[site.id]

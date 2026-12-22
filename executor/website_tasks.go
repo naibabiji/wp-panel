@@ -80,7 +80,7 @@ func requireDomainTargetAvailable(path, label string) error {
 
 const createWebsiteInsertSQL = `INSERT INTO websites (name, domain, aliases, status, system_user, web_root, document_root_subdir, log_dir,
 	 db_name, db_user, php_pool_path, nginx_conf_path, site_type, ssl_enabled, ssl_cert_path, ssl_key_path, ssl_expires_at, ssl_last_error, ssl_cert_source, template_version, access_log_mode, disable_application_passwords, log_retention_days, php_fpm_max_children, expires_at)
-	 VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', 'error_only', 1, ?, ?, ?)`
+	 VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', 'basic', 1, ?, ?, ?)`
 
 func moveSiteLogDir(oldLogDir, newLogDir string) error {
 	if oldLogDir == newLogDir {
@@ -109,22 +109,10 @@ func moveSiteLogDir(oldLogDir, newLogDir string) error {
 	return os.Rename(oldLogDir, newLogDir)
 }
 
+// Always reserve a fresh private directory before creating any log file.
+// Rollback may remove only a directory created by this attempt.
 func createSiteLogDir(logDir string) error {
-	if strings.TrimSpace(logDir) == "" {
-		return fmt.Errorf("日志目录为空")
-	}
-	if info, err := os.Lstat(logDir); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("日志目录不能是符号链接: %s", logDir)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("日志路径已存在且不是目录: %s", logDir)
-		}
-	} else if os.IsNotExist(err) {
-		if err := os.MkdirAll(logDir, 0755); err != nil {
-			return err
-		}
-	} else {
+	if err := os.Mkdir(logDir, 0700); err != nil {
 		return err
 	}
 	ensureSiteLogFiles(logDir)
@@ -275,6 +263,15 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 		}
 	}
 
+	release, err := lockDomainNames(append([]string{domain}, payload.Aliases...)...)
+	if err != nil {
+		return createSiteFailureWithCode(err.Error(), "site_create_busy")
+	}
+	defer release()
+	if err := checkCreateSiteDomainAndMigration(context.Background(), domain, payload.Aliases); err != nil {
+		return createSiteFailureWithCode(SiteProvisioningPublicErrorMessage(err), SiteProvisioningErrorCode(err))
+	}
+
 	systemUser := "wp_" + siteName
 	if payload.SiteType == "php" {
 		systemUser = "php_" + siteName
@@ -311,22 +308,30 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 	rollbacks = append(rollbacks, rollbackStep{"删除系统用户 " + systemUser, userRollback})
 
 	// Step 2: Create directories
-	for _, dir := range []string{webRoot, logDir} {
-		if _, err := executeCommand("mkdir", "-p", dir); err != nil {
-			rollback()
-			log.Printf("创建目录失败: %v", err)
-			return createSiteFailure("创建目录失败")
-		}
+	if err := os.MkdirAll(webRoot, 0755); err != nil {
+		rollback()
+		return createSiteFailure("创建网站目录失败")
 	}
-	ensureSiteLogFiles(logDir)
 	rollbacks = append(rollbacks, rollbackStep{"删除网站目录 " + webRoot, func() error {
 		os.RemoveAll(webRoot)
 		return nil
 	}})
+	if err := os.MkdirAll(filepath.Dir(logDir), 0755); err != nil {
+		rollback()
+		return createSiteFailure("创建日志父目录失败")
+	}
+	if err := createSiteLogDir(logDir); err != nil {
+		rollback()
+		return createSiteFailure("创建日志目录失败")
+	}
 	rollbacks = append(rollbacks, rollbackStep{"删除日志目录 " + logDir, func() error {
 		os.RemoveAll(logDir)
 		return nil
 	}})
+	if err := protectSiteLogs(logDir, systemUser); err != nil {
+		rollback()
+		return createSiteFailure("隔离日志目录失败")
+	}
 	documentRoot, err := EnsureEffectiveDocumentRoot(webRoot, payload.SiteType, documentRootSubdir, systemUser)
 	if err != nil {
 		rollback()
@@ -434,7 +439,7 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 		PHPProxy:      "unix:" + phpSockPath,
 		SiteType:      payload.SiteType,
 		TemplateVer:   "v1.0",
-		AccessLogMode: "error_only",
+		AccessLogMode: "basic", NginxErrorLog: 1,
 	}
 
 	nginxConfig, err := engine.RenderNginxConfig(nginxData)
@@ -490,7 +495,7 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 				PHPProxy:      "unix:" + phpSockPath,
 				SiteType:      payload.SiteType,
 				TemplateVer:   "v1.0",
-				AccessLogMode: "error_only",
+				AccessLogMode: "basic", NginxErrorLog: 1,
 			}
 
 			httpsConfig, sslErr := engine.RenderNginxConfig(sslData)
@@ -554,9 +559,7 @@ func executeCreateSiteUnlocked(task *Task) TaskResult {
 		return createSiteFailure("写入数据库失败")
 	}
 	siteID, _ := insertResult.LastInsertId()
-	if err := WriteSiteLogrotateConfig(domain, logDir, defaultSiteLogRetentionDays); err != nil {
-		log.Printf("site logrotate config skipped after site create: %v", err)
-	}
+
 	if err := ReloadFail2ban(); err != nil {
 		log.Printf("Fail2ban reload skipped after site create: %v", err)
 	}
@@ -650,10 +653,6 @@ func executeDeleteSite(task *Task) TaskResult {
 	if err != nil {
 		return TaskResult{Success: false, Message: err.Error()}
 	}
-	logrotatePath, err := managedSubpath("/etc/logrotate.d", filepath.Join("/etc/logrotate.d", "wppanel-"+site.Domain), "日志轮转配置")
-	if err != nil {
-		return TaskResult{Success: false, Message: err.Error()}
-	}
 	certDir, err := managedSubpath(cfg.Paths.Certificates, filepath.Join(cfg.Paths.Certificates, site.Domain), "证书目录")
 	if err != nil {
 		return TaskResult{Success: false, Message: err.Error()}
@@ -688,7 +687,7 @@ func executeDeleteSite(task *Task) TaskResult {
 	os.RemoveAll(secretsDir)
 
 	// Clean up logrotate config
-	os.Remove(logrotatePath)
+	logRecoveryFailure("移除旧日志轮转配置", retireSystemRotation(site.Domain))
 
 	dbCleanupWarning := ""
 	if err := dropMariaDBDatabase(site.DBName, site.DBUser, cfg); err != nil {
@@ -1248,6 +1247,17 @@ func executeUpdateDomains(task *Task) TaskResult {
 		newDomain = oldDomain
 	}
 
+	// Keep both sets reserved until the old configuration can no longer be restored.
+	names := append([]string{oldDomain, newDomain}, strings.Split(site.Aliases, "\n")...)
+	release, err := lockDomainNames(append(names, newAliases...)...)
+	if err != nil {
+		return TaskResult{Message: err.Error()}
+	}
+	defer release()
+	if err := checkWebsiteNames(context.Background(), site.ID, newDomain, newAliases); err != nil {
+		return TaskResult{Message: SiteProvisioningPublicErrorMessage(err), ErrorCode: SiteProvisioningErrorCode(err)}
+	}
+
 	var rollbacks []rollbackStep
 
 	if domainChanged {
@@ -1435,7 +1445,7 @@ func executeUpdateDomains(task *Task) TaskResult {
 			return domainUpdateFailure("应用 PHP-FPM 配置失败", err, rollbacks)
 		}
 		phpRB := rollbackStep{"恢复PHP-FPM Pool " + oldPHPPool, func() error {
-			if err := os.WriteFile(oldPHPPool, oldPoolContent, 0644); err != nil {
+			if err := os.WriteFile(oldPHPPool, oldPoolContent, 0600); err != nil {
 				return err
 			}
 			return reloadPrimaryDomainPHP()
@@ -1456,7 +1466,7 @@ func executeUpdateDomains(task *Task) TaskResult {
 			return domainUpdateFailure("应用 Nginx 配置失败", err, rollbacks)
 		}
 		rollbacks = append(rollbacks, rollbackStep{"恢复 Nginx 配置", func() error {
-			if err := os.WriteFile(oldNginxConf, oldNginxContent, 0644); err != nil {
+			if err := os.WriteFile(oldNginxConf, oldNginxContent, 0600); err != nil {
 				return err
 			}
 			if newEnabledLink != oldEnabledLink {
@@ -1509,12 +1519,6 @@ func executeUpdateDomains(task *Task) TaskResult {
 		*site = proposed
 
 		msg := fmt.Sprintf("主域名已从 %s 更换为 %s", oldDomain, newDomain)
-		if err := WriteSiteLogrotateConfig(oldDomain, oldLogDir, 0); err != nil {
-			log.Printf("old site logrotate config cleanup skipped after domain update: %v", err)
-		}
-		if err := WriteSiteLogrotateConfig(newDomain, newLogDir, site.LogRetentionDays); err != nil {
-			log.Printf("site logrotate config skipped after domain update: %v", err)
-		}
 
 		if site.SSLEnabled {
 			msg += "。请重新申请 SSL 证书以匹配新域名"
