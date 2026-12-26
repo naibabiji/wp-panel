@@ -50,3 +50,36 @@ func TestUpgradeLogOwnershipPreservesSessionsAndSequence(t *testing.T) {
 	exec("DELETE FROM websites")
 	check("select count(*) from ai_messages", 0)
 }
+
+func TestLogScopeUpgradeChecksOnlyAffectedRelationships(t *testing.T) {
+	openTempDB(t)
+	if err := RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	DB.SetMaxOpenConns(1)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`PRAGMA foreign_keys=OFF;
+	INSERT INTO file_backups(site_id,filename) VALUES(999,'legacy');
+	PRAGMA foreign_keys=ON;`)
+	if err := upgradeLogScopes(); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := DB.QueryRow("SELECT count(*) FROM file_backups WHERE site_id=999").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("legacy backup: count=%d err=%v", n, err)
+	}
+	exec(`PRAGMA foreign_keys=OFF;
+	INSERT INTO ai_sessions(site_id) VALUES(999);
+	PRAGMA foreign_keys=ON;`)
+	if err := upgradeLogScopes(); err == nil || err.Error() != "foreign key check failed for ai_sessions" {
+		t.Fatalf("bad session: %v", err)
+	}
+	if err := DB.QueryRow("PRAGMA foreign_keys").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("foreign keys: %d err=%v", n, err)
+	}
+}

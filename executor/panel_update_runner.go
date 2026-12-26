@@ -372,30 +372,40 @@ func RunUpdateWatchdog(cfg *config.Config, planPath string) {
 		msg += ": " + healthErr.Error()
 	}
 	recordPanelUpdateStage(plan.Trigger, plan.TargetVersion, "health_check", "failed", msg)
-	if err := copyPanelFile(plan.BackupBinary, panelInstallPath, 0755); err != nil {
+	rollbackPanelUpdate(cfg, plan, planPath, msg, panelInstallPath, func(action string) error {
+		return exec.Command("systemctl", action, "wp-panel").Run()
+	})
+}
+
+func rollbackPanelUpdate(cfg *config.Config, plan rollbackPlan, planPath, msg, installPath string, service func(string) error) {
+	// Freeze migrations and WAL writers before deciding whether the old
+	// binary can use the live database. The watchdog runs in its own unit.
+	if err := service("stop"); err != nil {
+		reportWatchdogRollback(cfg, plan, "rollback_stop", "停止面板失败: "+err.Error(), nil)
+		return
+	}
+	if _, _, err := copyFileAtomic(plan.BackupBinary, installPath, 0755); err != nil {
 		failMsg := "恢复旧二进制失败: " + err.Error()
 		recordPanelUpdateStage(plan.Trigger, plan.TargetVersion, "rollback_binary", "failed", failMsg)
 		reportWatchdogRollback(cfg, plan, "rollback_binary", failMsg, nil)
 		return
 	}
 	recordPanelUpdateStage(plan.Trigger, plan.TargetVersion, "rollback_binary", "success", "旧二进制已恢复")
-	var databaseRollbackErr error
 	var reservedMail *watchdogMailReservation
 	if shouldRestoreDBAfterHealthFailure(plan.BackupDB) {
 		if plan.Trigger == "auto" {
 			reservedMail = reserveWatchdogMail()
 		}
 		if err := restoreDBFile(cfg, plan.BackupDB); err != nil {
-			databaseRollbackErr = err
-			recordPanelUpdateStage(plan.Trigger, plan.TargetVersion, "rollback_database", "failed", "恢复数据库失败: "+err.Error())
-		} else {
-			recordPanelUpdateStage(plan.Trigger, plan.TargetVersion, "rollback_database", "success", "数据库备份已恢复")
+			reportWatchdogRollback(cfg, plan, "rollback_database", "恢复数据库失败，面板保持停止: "+err.Error(), reservedMail)
+			return
 		}
+		recordPanelUpdateStage(plan.Trigger, plan.TargetVersion, "rollback_database", "success", "数据库备份已恢复")
 	}
 	setSecuritySetting("panel_auto_update_last_status", "failed")
 	setSecuritySetting("panel_auto_update_last_stage", "health_check")
 	setSecuritySetting("panel_auto_update_last_error", msg)
-	if err := exec.Command("systemctl", "restart", "wp-panel").Run(); err != nil {
+	if err := service("restart"); err != nil {
 		detail := "恢复旧版本后重启失败: " + err.Error()
 		recordPanelUpdateStage(plan.Trigger, plan.CurrentVersion, "rollback_restart", "failed", detail)
 		reportWatchdogRollback(cfg, plan, "rollback_restart", detail, reservedMail)
@@ -405,10 +415,6 @@ func RunUpdateWatchdog(cfg *config.Config, planPath string) {
 		detail := "旧版本恢复后健康检查失败: " + err.Error()
 		recordPanelUpdateStage(plan.Trigger, plan.CurrentVersion, "rollback_health", "failed", detail)
 		reportWatchdogRollback(cfg, plan, "rollback_health", detail, reservedMail)
-		return
-	}
-	if databaseRollbackErr != nil {
-		reportWatchdogRollback(cfg, plan, "rollback_database", "旧版已启动，但数据库回退失败: "+databaseRollbackErr.Error(), reservedMail)
 		return
 	}
 	recordPanelUpdateStage(plan.Trigger, plan.CurrentVersion, "rollback_health", "success", "旧版本进程已恢复并通过健康检查")
@@ -1138,6 +1144,11 @@ func shouldRestoreDBAfterHealthFailure(backupPath string) bool {
 	if err := db.QueryRow("SELECT version FROM schema_version ORDER BY updated_at DESC, rowid DESC LIMIT 1").Scan(&version); err != nil {
 		return true
 	}
+	// The watchdog is the saved pre-update binary, so its schema ceiling
+	// also applies to the binary being restored.
+	if version != database.LatestVersion() {
+		return true
+	}
 	for _, table := range []string{"admin_users", "websites", "security_settings"} {
 		var n int
 		if err := db.QueryRow("SELECT COUNT(*) FROM " + table + " LIMIT 1").Scan(&n); err != nil {
@@ -1148,21 +1159,41 @@ func shouldRestoreDBAfterHealthFailure(backupPath string) bool {
 }
 
 func restoreDBFile(cfg *config.Config, backupPath string) error {
-	if cfg == nil || backupPath == "" {
-		return nil
+	if cfg == nil || cfg.SQLite.Path == "" || backupPath == "" {
+		return errors.New("缺少数据库回退路径")
 	}
-	if err := database.VerifyDBBackup(backupPath); err != nil {
+	path := cfg.SQLite.Path
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".panel-rollback-")
+	if err != nil {
 		return err
+	}
+	defer os.RemoveAll(dir)
+	staged := filepath.Join(dir, "panel.db")
+	if err := copyPanelFile(backupPath, staged, 0600); err != nil {
+		return err
+	}
+	if err := database.VerifyDBBackup(staged); err != nil {
+		return err
+	}
+	version, err := database.DBBackupSchemaVersion(staged)
+	if err != nil {
+		return err
+	}
+	if version != database.LatestVersion() {
+		return fmt.Errorf("备份数据库版本 %q 与旧程序不匹配", version)
 	}
 	if err := database.Close(); err != nil {
 		return err
 	}
-	if err := copyPanelFile(backupPath, cfg.SQLite.Path, 0600); err != nil {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if err := os.Rename(staged, path); err != nil {
 		return err
 	}
-	_ = os.Remove(cfg.SQLite.Path + "-wal")
-	_ = os.Remove(cfg.SQLite.Path + "-shm")
-	return nil
+	return database.Open(path)
 }
 
 func stageLabel(stage string) string {

@@ -30,7 +30,7 @@ var logScopeSchema = []string{
 }
 
 // SQLite cannot replace a foreign key in place. Pin a single connection for
-// the transactional rebuild and verify all relationships before committing.
+// the transactional rebuild and verify the affected relationships before committing.
 func upgradeLogScopes() (result error) {
 	ctx := context.Background()
 	conn, err := DB.Conn(ctx)
@@ -100,7 +100,11 @@ func upgradeLogScopes() (result error) {
 		}
 	}
 	var bad string
-	err = tx.QueryRow("SELECT \"table\" FROM pragma_foreign_key_check LIMIT 1").Scan(&bad)
+	// Include children of rebuilt tables, but leave unrelated legacy rows intact.
+	err = tx.QueryRow(`SELECT "table" FROM pragma_foreign_key_check
+		WHERE "table" IN ('diagnostic_sites','ai_sessions','log_analysis_jobs')
+		   OR parent IN ('diagnostic_sites','ai_sessions','log_analysis_jobs')
+		LIMIT 1`).Scan(&bad)
 	if err == nil {
 		return fmt.Errorf("foreign key check failed for %s", bad)
 	}
