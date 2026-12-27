@@ -77,6 +77,15 @@ func (q *TaskQueue) GetTask(id string) (*Task, bool) {
 	return &copyTask, true
 }
 
+// StatusOf returns the current status of a task returned by Enqueue.
+// The worker updates Task.Status under q.mu, so callers must not read
+// task.Status directly once the task has been queued.
+func (q *TaskQueue) StatusOf(task *Task) TaskStatus {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return task.Status
+}
+
 func (q *TaskQueue) QueueLength() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()

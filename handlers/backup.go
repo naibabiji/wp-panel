@@ -217,7 +217,7 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 		"async":   true,
 		"message": "数据库恢复任务已开始",
 		"task_id": task.ID,
-		"status":  task.Status,
+		"status":  executor.GlobalQueue.StatusOf(task),
 	}))
 }
 
@@ -262,7 +262,7 @@ func (h *BackupHandler) UploadRestore(c *gin.Context) {
 		"async":   true,
 		"message": "数据库恢复任务已开始",
 		"task_id": task.ID,
-		"status":  task.Status,
+		"status":  executor.GlobalQueue.StatusOf(task),
 	}))
 }
 
