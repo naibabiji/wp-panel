@@ -149,7 +149,7 @@ func (h *WPUpdateBackupHandler) Restore(c *gin.Context) {
 	})
 	c.JSON(http.StatusAccepted, models.SuccessResponse(gin.H{
 		"task_id": task.ID,
-		"status":  task.Status,
+		"status":  executor.GlobalQueue.StatusOf(task),
 	}))
 }
 
